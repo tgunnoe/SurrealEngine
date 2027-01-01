@@ -89,10 +89,11 @@ struct EncroachingBrush
 	bool blocksActors = false;
 };
 
-// Whether a moving brush encroaches on an actor it overlaps.
+// Whether a moving brush encroaches on an actor it overlaps. The brush is world geometry to an
+// actor that collides with the world, so the brush's own flag decides, as it does for a trace:
+// bBlockPlayers for a player pawn, bBlockActors for anything else, a projectile included. The
+// actor's own block flags do not enter.
 inline bool BrushEncroaches(const EncroachingBrush& brush, const EncroachedActor& actor)
 {
-	if (actor.kind == EncroachedKind::PlayerPawn || actor.kind == EncroachedKind::Projectile)
-		return actor.blocksPlayers && brush.blocksPlayers;
-	return actor.blocksActors && brush.blocksActors;
+	return actor.collidesWorld && (actor.kind == EncroachedKind::PlayerPawn ? brush.blocksPlayers : brush.blocksActors);
 }
