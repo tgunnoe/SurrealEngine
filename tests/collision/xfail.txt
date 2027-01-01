@@ -1,0 +1,2 @@
+# The brush rule still answers as the general blocking rule does; the fix removes this line.
+BrushEncroachesByTheMovingBrushRule
