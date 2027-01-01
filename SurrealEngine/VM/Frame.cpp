@@ -2046,7 +2046,7 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 					{
 						// Logged as a script error and the statement goes on with Nothing, so one missing
 						// function does not stop the script that called it
-						LogMessage("Script error: script function " + funcExpr->Name.ToString() + " not found in " + context->Class->Name.ToString());
+						LogMessage("Script error: script function " + funcExpr->Name.ToString() + " not found in " + contextClass->Name.ToString());
 						for (size_t i = 0, count = funcExpr->Args.size(); i < count; i++)
 							PopValue();
 						PushValue(ExpressionValue::NothingValue());
@@ -2117,7 +2117,7 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 
 					if (!found)
 					{
-						LogMessage("Script error: script function " + funcExpr->Name.ToString() + " not found in " + context->Class->Name.ToString());
+						LogMessage("Script error: script function " + funcExpr->Name.ToString() + " not found in " + contextClass->Name.ToString());
 						PopValues(funcExpr->Args.size());
 						PushValue(ExpressionValue::NothingValue());
 						PopExpr();
