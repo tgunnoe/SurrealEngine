@@ -245,6 +245,89 @@ class MoverJudgeTests(unittest.TestCase):
                 self.assertEqual(judged("mv-enc-dx", doors(crushed, by)), expected)
 
 
+class RotatingMoverJudgeTests(unittest.TestCase):
+    """The pins that the mover's turn and the gate's rule added: a swinging crush, a door's registration, a dropped gun."""
+
+    def swing(self, calls, killed=True, mover="Mover25", name="Player0"):
+        extra = [trace(7.0 + 0.1 * i, mover, "EncroachingOn", name) for i in range(calls)]
+        if killed:
+            extra.append(trace(8.0, name, "KilledBy", name, "Pawn"))
+        return judged("mv-rot-ug", extra)
+
+    @unittest.expectedFailure
+    def test_a_swinging_crush_wants_the_named_mover_to_encroach_and_kill(self):
+        self.assertEqual(self.swing(1), "PIN-HELD")
+        self.assertEqual(self.swing(0), "PIN-BROKEN")
+        self.assertEqual(self.swing(1, killed=False), "PIN-BROKEN")
+
+    @unittest.expectedFailure
+    def test_a_swinging_crush_counts_only_the_named_mover(self):
+        self.assertEqual(self.swing(1, mover="Mover44"), "PIN-BROKEN")
+        self.assertEqual(self.swing(2), "PIN-HELD")
+
+    def door(self, bump_at=9.0, places=(4.0, 8.0), x=1000.0, door="DeusExMover24", who="Player0", bump_of=None):
+        extra = [place(t, (1000.0, 40.0, -16.0)) for t in places]
+        if bump_at is not None:
+            extra.append(trace(bump_at, bump_of or door, "Bump", who))
+        return judged("mv-rot-reg", extra, where=lambda t, form: (x, 40.0, -16.0))
+
+    @unittest.expectedFailure
+    def test_a_door_that_bumps_the_walker_after_the_second_place_holds(self):
+        self.assertEqual(self.door(), "PIN-HELD")
+        self.assertEqual(self.door(bump_at=None), "PIN-BROKEN")
+        self.assertEqual(self.door(bump_at=7.9), "PIN-BROKEN")
+        self.assertEqual(self.door(bump_at=8.0), "PIN-HELD")
+
+    @unittest.expectedFailure
+    def test_a_door_is_broken_by_a_walker_past_its_open_leaf(self):
+        self.assertEqual(self.door(x=968.0), "PIN-HELD")
+        self.assertEqual(self.door(x=967.9), "PIN-BROKEN")
+
+    @unittest.expectedFailure
+    def test_only_the_doors_bump_of_the_player_counts(self):
+        self.assertEqual(self.door(bump_of="DeusExMover10"), "PIN-BROKEN")
+        self.assertEqual(self.door(who="Other0"), "PIN-BROKEN")
+
+    @unittest.expectedFailure
+    def test_a_door_run_without_its_second_place_is_void(self):
+        self.assertEqual(self.door(places=(4.0,)), "VOID")
+
+    def gun(self, call=True, destroyed=True, drop=True, inside=None, caller="Mover0", destroyed_first=False):
+        extra = []
+        if drop:
+            extra.append(trace(16.7, "PulseGun1", "DropFrom", "(1266.0, 1836.0, -1233.0)", cls="PulseGun"))
+        gone = trace(18.0, "PulseGun1", "Destroyed", "", cls="PulseGun")
+        if destroyed and destroyed_first:
+            extra.append(trace(17.5, "PulseGun1", "Destroyed", "", cls="PulseGun"))
+        if call:
+            extra.append(trace(18.0, caller, "EncroachingOn", "PulseGun1"))
+        if destroyed and not destroyed_first:
+            extra.append(gone)
+
+        def where(t, form):
+            if form == "name:PulseGun1" and inside is not None and inside[0] <= t < inside[1]:
+                return (1264.0, 1904.0, -1240.0)
+            return (0.0, 0.0, 0.0)
+        return judged("mv-enc-inv-ut", extra, where=where)
+
+    @unittest.expectedFailure
+    def test_a_crushed_gun_is_encroached_and_destroyed_and_gone(self):
+        self.assertEqual(self.gun(), "PIN-HELD")
+        self.assertEqual(self.gun(call=False), "PIN-BROKEN")
+        self.assertEqual(self.gun(destroyed=False), "PIN-BROKEN")
+        self.assertEqual(self.gun(destroyed_first=True), "PIN-BROKEN")
+        self.assertEqual(self.gun(caller="Mover1"), "PIN-BROKEN")
+
+    @unittest.expectedFailure
+    def test_a_gun_still_in_the_lifts_footprint_after_the_call_breaks_it(self):
+        self.assertEqual(self.gun(inside=(17.0, 18.0)), "PIN-HELD")
+        self.assertEqual(self.gun(inside=(18.25, 19.0)), "PIN-BROKEN")
+
+    @unittest.expectedFailure
+    def test_a_run_that_never_drops_a_gun_is_void(self):
+        self.assertEqual(self.gun(drop=False), "VOID")
+
+
 class ZoneJudgeTests(unittest.TestCase):
     def pit(self, gap=0.0, second=None, far=False, warp=10.0, unwarps=1, warps=1):
         entered = [trace(warp, "WarpZoneInfo2", "ActorEntered", "Player0", "WarpZoneInfo") for _ in range(2)]
