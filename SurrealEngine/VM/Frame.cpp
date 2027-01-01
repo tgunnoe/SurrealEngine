@@ -14,6 +14,7 @@
 #include "Commandlet/VM/DisassemblyCommandlet.h"
 #include <cassert>
 #include <set>
+#include <deque>
 
 Array<TraceFilter> Frame::TraceEntries;
 std::function<void()> Frame::RunDebugger;
@@ -925,6 +926,10 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 	int enterValueEnd = vmstack.valueEnd;
 	int enterContextEnd = vmstack.contextEnd;
 
+	// The structs that expressions of this statement returned and took an array member of. The
+	// member is read in place, so its owner has to live as long as the statement does.
+	std::deque<ExpressionValue> memberOwners;
+
 	try
 	{
 		ExpressionEvalResult result;
@@ -1514,16 +1519,24 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 				else
 				{
 					ExpressionValue val = std::move(PopValue());
-					ExpressionValue member = val.Member(static_cast<StructMemberExpression*>(expr)->Field);
-					// A struct that is the result of an expression owns its data, and the member points
-					// into it, but val ends with this case. Copy the member out, so the pushed value does
-					// not read memory that is gone. A struct that lives in a variable keeps pointing at
-					// the variable, which a statement may assign to. A member that is itself a static array
-					// of a temporary stays a reference, because a copy would no longer index, so it
-					// still points into storage that ends with this case. That read is unfixed.
-					if (!val.IsVariable() && static_cast<StructMemberExpression*>(expr)->Field->ArrayDimension == 1)
-						member.Load();
-					PushValue(std::move(member));
+					UProperty* field = static_cast<StructMemberExpression*>(expr)->Field;
+					if (!val.IsVariable() && field->ArrayDimension != 1)
+					{
+						// A struct that is the result of an expression owns its data, and val ends with this
+						// case. A static array member can only be indexed where it is, so the struct moves to
+						// memberOwners and the member points into it until the statement ends.
+						memberOwners.push_back(std::move(val));
+						PushValue(memberOwners.back().Member(field));
+					}
+					else
+					{
+						ExpressionValue member = val.Member(field);
+						// Any other member of such a struct is copied out for the same reason. A struct that
+						// lives in a variable keeps pointing at the variable, which a statement may assign to.
+						if (!val.IsVariable())
+							member.Load();
+						PushValue(std::move(member));
+					}
 					PopExpr();
 				}
 				break;
@@ -2255,6 +2268,10 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 
 		if (vmstack.valueEnd > enterValueEnd)
 			result.Value = std::move(PopValue());
+
+		// A result that still points into a struct the statement owned would outlive it
+		if (!memberOwners.empty() && result.Value.IsVariable())
+			result.Value.Load();
 
 		assert(enterExprEnd == vmstack.exprEnd);
 		assert(enterValueEnd == vmstack.valueEnd);

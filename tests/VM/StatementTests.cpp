@@ -16,6 +16,8 @@
 #include "Utils/AlignedAlloc.h"
 #include <cstring>
 #include "Packages/Core/Properties/UIntProperty.h"
+#include "Packages/Core/Properties/UStructProperty.h"
+#include "Packages/Core/UStruct.h"
 
 // Statements whose meaning the VM decides: a call to a function no class has, a state name no class
 // declares, a singular function entered again, a None context. Each function body is built by hand
@@ -927,4 +929,52 @@ TEST(StaticArrayInRangeIndexLogsNothing)
 	CHECK_MSG(outcome.Thrown.empty(), "an in range index threw: " + outcome.Thrown);
 	CHECK_MSG(observer.Seen == std::vector<int>({ 10, 30 }), "the reads were not the first and the last element");
 	CHECK_MSG(outcome.Added.empty(), "an in range index logged: " + Describe(outcome));
+}
+
+// Slot = MakeSlots().Slots[1]; Observe(Slot); with Slots a static array of a struct the call returns.
+// The struct is owned by the value the call produced, and the member array is indexed where it is,
+// so the element is read from storage that has to outlive the member expression. A release build
+// usually still reads the right number from the freed block; the sanitizer build reports the read.
+TEST(AStaticArrayMemberOfATemporaryStructIsReadFromACopy)
+{
+	StatementFixture f;
+	IntObserver observer(f, "StatementObserveSlot");
+
+	UIntProperty* slots = MakeIntLocal("Slots", 0, 3);
+	UStruct* slotsStruct = GC::Alloc<UStruct>("SlotsStruct", nullptr, ObjectFlags::NoFlags);
+	slotsStruct->Properties.push_back(slots);
+	slotsStruct->StructSize = 3 * sizeof(int32_t);
+	slotsStruct->StructAlignment = alignof(int32_t);
+
+	UStructProperty* returned = GC::Alloc<UStructProperty>("ReturnValue", nullptr, ObjectFlags::NoFlags);
+	returned->Struct = slotsStruct;
+	returned->ValueType = ExpressionValueType::ValueStruct;
+	returned->DataOffset = { 0, 1 };
+	returned->PropFlags = PropertyFlags::Parm | PropertyFlags::ReturnParm;
+	UFunction* makeSlots = MakeNativeFunction("StatementMakeSlots", f.Class, { returned });
+	NativeFunctions::NativeByName[{ makeSlots->Name, f.Class->Name }] = [slots](UObject*, ExpressionValue* args)
+	{
+		ExpressionValue member = args[0].Member(slots);
+		for (int i = 0; i < 3; i++)
+			member.ItemAt(i).Store(ExpressionValue::IntValue(10 * (i + 1)));
+	};
+
+	UIntProperty* slot = MakeIntLocal("Slot", 0);
+	UFunction* func = f.MakeFunction("TemporaryArrayMemberBody");
+	func->Properties.push_back(slot);
+	func->StructSize = sizeof(int32_t);
+	func->StructAlignment = alignof(int32_t);
+
+	StructMemberExpression* member = NewExpr<StructMemberExpression>();
+	member->Field = slots;
+	member->Value = f.CallOf(makeSlots);
+	StatementFixture::Append(func, Assign(LocalOf(slot), ElementOf(member, 1)));
+	StatementFixture::Append(func, observer.Call(LocalOf(slot)));
+	StatementFixture::AppendReturn(func);
+
+	RunOutcome outcome = f.Run(func);
+	NativeFunctions::NativeByName.erase({ makeSlots->Name, f.Class->Name });
+
+	CHECK_MSG(outcome.Thrown.empty(), "the statement threw: " + outcome.Thrown);
+	CHECK_MSG(observer.Seen == std::vector<int>({ 20 }), "the element read was not the second slot of the returned struct");
 }
