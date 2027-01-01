@@ -101,7 +101,7 @@ class ReadmeTests(unittest.TestCase):
     def test_every_pin_row_matches_the_readme(self):
         rows = readme_rows()
         self.assertEqual(sorted(rows), sorted(pinjudge.PINS))
-        self.assertEqual(len(pinjudge.PINS), 12)
+        self.assertEqual(len(pinjudge.PINS), 15)
         for pin_id, pin in pinjudge.PINS.items():
             path, cells = rows[pin_id]
             with self.subTest(pin=pin_id):
@@ -254,13 +254,11 @@ class RotatingMoverJudgeTests(unittest.TestCase):
             extra.append(trace(8.0, name, "KilledBy", name, "Pawn"))
         return judged("mv-rot-ug", extra)
 
-    @unittest.expectedFailure
     def test_a_swinging_crush_wants_the_named_mover_to_encroach_and_kill(self):
         self.assertEqual(self.swing(1), "PIN-HELD")
         self.assertEqual(self.swing(0), "PIN-BROKEN")
         self.assertEqual(self.swing(1, killed=False), "PIN-BROKEN")
 
-    @unittest.expectedFailure
     def test_a_swinging_crush_counts_only_the_named_mover(self):
         self.assertEqual(self.swing(1, mover="Mover44"), "PIN-BROKEN")
         self.assertEqual(self.swing(2), "PIN-HELD")
@@ -271,24 +269,20 @@ class RotatingMoverJudgeTests(unittest.TestCase):
             extra.append(trace(bump_at, bump_of or door, "Bump", who))
         return judged("mv-rot-reg", extra, where=lambda t, form: (x, 40.0, -16.0))
 
-    @unittest.expectedFailure
     def test_a_door_that_bumps_the_walker_after_the_second_place_holds(self):
         self.assertEqual(self.door(), "PIN-HELD")
         self.assertEqual(self.door(bump_at=None), "PIN-BROKEN")
         self.assertEqual(self.door(bump_at=7.9), "PIN-BROKEN")
         self.assertEqual(self.door(bump_at=8.0), "PIN-HELD")
 
-    @unittest.expectedFailure
     def test_a_door_is_broken_by_a_walker_past_its_open_leaf(self):
         self.assertEqual(self.door(x=968.0), "PIN-HELD")
         self.assertEqual(self.door(x=967.9), "PIN-BROKEN")
 
-    @unittest.expectedFailure
     def test_only_the_doors_bump_of_the_player_counts(self):
         self.assertEqual(self.door(bump_of="DeusExMover10"), "PIN-BROKEN")
         self.assertEqual(self.door(who="Other0"), "PIN-BROKEN")
 
-    @unittest.expectedFailure
     def test_a_door_run_without_its_second_place_is_void(self):
         self.assertEqual(self.door(places=(4.0,)), "VOID")
 
@@ -310,7 +304,6 @@ class RotatingMoverJudgeTests(unittest.TestCase):
             return (0.0, 0.0, 0.0)
         return judged("mv-enc-inv-ut", extra, where=where)
 
-    @unittest.expectedFailure
     def test_a_crushed_gun_is_encroached_and_destroyed_and_gone(self):
         self.assertEqual(self.gun(), "PIN-HELD")
         self.assertEqual(self.gun(call=False), "PIN-BROKEN")
@@ -318,12 +311,10 @@ class RotatingMoverJudgeTests(unittest.TestCase):
         self.assertEqual(self.gun(destroyed_first=True), "PIN-BROKEN")
         self.assertEqual(self.gun(caller="Mover1"), "PIN-BROKEN")
 
-    @unittest.expectedFailure
     def test_a_gun_still_in_the_lifts_footprint_after_the_call_breaks_it(self):
         self.assertEqual(self.gun(inside=(17.0, 18.0)), "PIN-HELD")
         self.assertEqual(self.gun(inside=(18.25, 19.0)), "PIN-BROKEN")
 
-    @unittest.expectedFailure
     def test_a_run_that_never_drops_a_gun_is_void(self):
         self.assertEqual(self.gun(drop=False), "VOID")
 

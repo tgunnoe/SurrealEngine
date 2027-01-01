@@ -347,7 +347,7 @@ python3 -I -B Tools/smoke/runpins.py check --engine-log <file> --config-root <di
 
 `sweep.py` takes `--config-root` (required), `--game-kind` and `--bots` (Unreal Tournament only), `--player-class` and `--frame-limit`. Each map runs with `XDG_CONFIG_HOME` set to the config root, and the engine's own log of the map is copied beside its smoke log as `<map>.engine.txt` (a map whose engine wrote none has no copy and `engine_log` null in its report row). `saveload.py` pins the class on the `unreal` chain's URLs and writes the `ut` chain's bot count 0 into the user directory's ini before every step.
 
-`Tools/smoke/pinjudge.py` holds twelve mover and zone pins with their recipes and judges (`scenarios/movers/README.md` and `scenarios/zones/README.md` carry the same table).
+`Tools/smoke/pinjudge.py` holds the mover and zone pins with their recipes and judges (`scenarios/movers/README.md` and `scenarios/zones/README.md` carry the same table).
 
 ## Sweep runner
 

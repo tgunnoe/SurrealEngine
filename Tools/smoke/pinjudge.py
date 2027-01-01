@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The twelve mover and zone pins: their recipes, and the judges that read a run against them.
+"""The fifteen mover and zone pins: their recipes, and the judges that read a run against them.
 
 A pin is a run whose outcome was recorded once (a count of script calls, a distance, a height)
 and is read again later to see whether a change moved it. The table below holds each pin's
@@ -177,6 +177,26 @@ PIN_LIST = [
         "Mover.Trigger,Mover.EncroachingOn,Mover.MakeGroupReturn,Mover.MakeGroupStop,Pawn.EncroachedBy,"
         "Pawn.TakeDamage,Pawn.KilledBy,Pawn.gibbedBy,DeusExMover.Frob,DeusExMover.Trigger",
         30, "JCDentonMale", "doors", {"low": 974, "high": 1460, "apart": 2}),
+    Pin("mv-rot-ug", "unreal", "Vortex2",
+        schedule("4:Fly;4.5:place -2496 310 -202 0;6:CauseEvent litefall3", probes([UG], 4.75, 13, 0.25)),
+        "Mover.EncroachingOn,Mover.InterpolateEnd,Pawn.TakeDamage,Pawn.KilledBy",
+        15, "UPakFemaleOne", "crush", {"mover": "Mover25"}),
+    Pin("mv-rot-reg", "deusex", "01_NYC_UNATCOHQ",
+        schedule("4:place 1000 80 -16 270;5:call FrobTarget.Frob self none;8:place 1010 40 -16 180;"
+                 "8.5:hold axis aForward 300 1.5",
+                 probes([DX], 4.25, 11, 0.25)),
+        "Mover.Bump,DeusExMover.Frob,Mover.InterpolateEnd", 13, "JCDentonMale", "door",
+        {"door": "DeusExMover24", "x_below": 968.0, "y_between": (20.0, 60.0)}),
+    Pin("mv-enc-inv-ut", "ut", "DM-Deck16][",
+        schedule(START_UT,
+                 "5:Fire;6:Summon Botpack.PulseGun;6.5:hold axis aForward 300 1.0;8.5:SwitchWeapon 5;9:Ghost;"
+                 "9.1:hold axis aLookUp -512 4;9.2:hold axis aStrafe 300 0.54;9.9:hold axis aUp -300 0.88;"
+                 "11:Walk;13:Ghost;13.3:hold axis aUp -300 0.8;14.5:Walk;15.5:hold axis aLookUp -512 1;"
+                 "16.5:Ghost;16.7:ThrowWeapon",
+                 probes([UT, "name:Mover0"], 6, 29.5, 0.25),
+                 probes([f"name:PulseGun{n}" for n in range(4)], 16.75, 29.5, 0.25)),
+        "Mover.EncroachingOn,Mover.MakeGroupReturn,Inventory.DropFrom,Inventory.Destroyed",
+        30, "TMale2", "gun", {"mover": "Mover0", "footprint": (1120.0, 1408.0, 1760.0, 2048.0), "z_max": -1180.0}),
     pit("zn-w1", "1186.8 -454.5 629.9", "WarpZoneInfo2", "WarpZoneInfo3", (786.8, -446.5)),
     pit("zn-w2", "-577.6 -441.0 630.55", "WarpZoneInfo4", "WarpZoneInfo5", (-177.6, -449.0)),
     nucleus("zn-ctf1", ("28.0", "3516.0"), {"kind": "stands"}),
@@ -330,10 +350,58 @@ def judge_slide_from_contact(pin, run, name):
 
 
 def judge_crush(pin, run, name):
-    hits = [i for i, e in enumerate(run.traces) if e.func == "EncroachingOn" and e.args == name]
+    """A crush is one `EncroachingOn` of the player and a `KilledBy` after it, or with a `mover`
+    param, any number of them by that mover (a door that swings on the player meets it each step)."""
+    mover = pin.params.get("mover")
+    hits = [i for i, e in enumerate(run.traces)
+            if e.func == "EncroachingOn" and e.args == name and (mover is None or e.obj == mover)]
     killed = any(e.func == "KilledBy" and e.args == name for e in run.traces[hits[0]:]) if hits else False
-    ok = len(hits) == 1 and killed
-    return (HELD if ok else BROKEN), [f"EncroachingOn({name}) {len(hits)} followed by KilledBy {killed}"]
+    ok = (len(hits) >= 1 if mover else len(hits) == 1) and killed
+    by = "" if mover is None else f" by {mover}"
+    return (HELD if ok else BROKEN), [f"EncroachingOn({name}){by} {len(hits)} followed by KilledBy {killed}"]
+
+
+def judge_door(pin, run, name):
+    """A door that was frobbed open and turned while the player stood clear stops the walker.
+
+    Held when the door bumps the player at or after the second placement (the walk's start) and no
+    probe after it finds the player past the open leaf's face, inside the walk's lane.
+    """
+    p = pin.params
+    if len(run.places) < 2:
+        return VOID, [f"{len(run.places)} place: lines (two expected)"]
+    walk = run.places[1][0]
+    bumps = [e for e in run.traces if e.func == "Bump" and e.obj == p["door"] and e.args == name and e.t >= walk]
+    low, high = p["y_between"]
+    past = [a for a in run.answers
+            if a.form == f"class:{pin.player_class}" and a.t > walk and a.at[0] < p["x_below"] and low <= a.at[1] <= high]
+    ok = bool(bumps) and not past
+    return (HELD if ok else BROKEN), [f"Bump({name}) by {p['door']} from {walk:g} s {len(bumps)}, "
+                                      f"probes past the leaf {len(past)}"]
+
+
+def judge_gun(pin, run, name):
+    """A gun thrown under a descending lift is encroached, destroyed, and not left inside the lift.
+
+    The gun is the object of the first `DropFrom`. Held when the mover encroaches it, a `Destroyed`
+    of the gun follows, and no probe of the gun after that call finds it inside the mover's rest
+    footprint.
+    """
+    p = pin.params
+    drop = next((e for e in run.traces if e.func == "DropFrom"), None)
+    if drop is None:
+        return VOID, ["no DropFrom trace line: no gun was thrown"]
+    gun = drop.obj
+    call = next((i for i, e in enumerate(run.traces)
+                 if e.func == "EncroachingOn" and e.obj == p["mover"] and e.args == gun), None)
+    destroyed = call is not None and any(e.func == "Destroyed" and e.obj == gun for e in run.traces[call:])
+    x0, x1, y0, y1 = p["footprint"]
+    inside = [] if call is None else [
+        a for a in run.answers if a.form == f"name:{gun}" and a.name == gun and a.t > run.traces[call].t
+        and x0 <= a.at[0] <= x1 and y0 <= a.at[1] <= y1 and a.at[2] <= p["z_max"]]
+    ok = call is not None and destroyed and not inside
+    return (HELD if ok else BROKEN), [f"{gun}: EncroachingOn by {p['mover']} {call is not None}, Destroyed after it "
+                                      f"{destroyed}, probes inside the footprint after it {len(inside)}"]
 
 
 def judge_lift(pin, run, name):
@@ -404,7 +472,8 @@ STAND_Z, STAND_WITHIN, STAND_BY = 424.0, 2.0, 1.5
 SLAB_TOP, FALL_SETTLES_AT = 384.0, 100.0
 
 JUDGES = {"projectile": judge_projectile, "slide": judge_slide, "crush": judge_crush, "lift": judge_lift,
-          "doors": judge_doors, "warp": judge_warp, "nucleus": judge_nucleus}
+          "doors": judge_doors, "warp": judge_warp, "nucleus": judge_nucleus, "door": judge_door,
+          "gun": judge_gun}
 
 
 def judge(pin, smoke_text, engine_text):
