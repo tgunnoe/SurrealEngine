@@ -96,6 +96,12 @@ ScriptCallSkip SkipReasonFor(UObject* context, const NameString& name)
 
 ExpressionValue CallEvent(UObject* Context, EventName eventname, Array<ExpressionValue> args, bool allowDeleted)
 {
+	// Leaving a loaded level sends this before the level goes, a loaded save included; the first map
+	// after start-up does not, as no level is there to leave. It is the VM's only notice that what it
+	// remembered about a level is done with
+	if (eventname == EventName::NotifyLevelChange)
+		Frame::ForgetOutOfRangeSites();
+
 	// UActor::Destroy marks an actor deleted before it sends Destroyed, so Destroyed always reaches an
 	// actor being deleted; any other event does only for a caller that asks, as the teardown does
 	if (SkipReasonFor(Context, Context->IsEventEnabled(eventname), allowDeleted || eventname == EventName::Destroyed) != ScriptCallSkip::None)

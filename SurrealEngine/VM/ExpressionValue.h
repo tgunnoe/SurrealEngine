@@ -161,6 +161,7 @@ public:
 
 	ExpressionValueType GetType() const { return Type; }
 	bool IsVariable() const { return VariableProperty; }
+	UProperty* GetVariableProperty() const { return VariableProperty; }
 
 	ExpressionValue ItemAt(int index)
 	{
@@ -377,6 +378,13 @@ inline ExpressionValue ExpressionValue::DefaultValue(UProperty* prop)
 		ExpressionValue v(prop->ValueType);
 		v.GetStructValue()->Init(static_cast<UStructProperty*>(prop)->Struct);
 		v.Ptr = v.GetStructValue()->Ptr;
+		return v;
+	}
+	case ExpressionValueType::ValueArray:
+	{
+		ExpressionValue v(prop->ValueType);
+		v.GetArrayValue()->Init(static_cast<UArrayProperty*>(prop));
+		v.Ptr = v.GetArrayValue()->Ptr;
 		return v;
 	}
 	case ExpressionValueType::ValueCoords: return CoordsValue({});

@@ -16,6 +16,8 @@
 #include "Utils/AlignedAlloc.h"
 #include <cstring>
 #include "Packages/Core/Properties/UIntProperty.h"
+#include "Packages/Core/Properties/UStructProperty.h"
+#include "Packages/Core/UStruct.h"
 
 // Statements whose meaning the VM decides: a call to a function no class has, a state name no class
 // declares, a singular function entered again, a None context. Each function body is built by hand
@@ -66,7 +68,6 @@ namespace
 			NativeFunctions::NativeByName.erase({ CountFunc->Name, Class->Name });
 			Frame::Traces.clear();
 			Frame::TraceEntries.clear();
-			Frame::Resume();
 		}
 
 		StatementFixture(const StatementFixture&) = delete;
@@ -174,8 +175,6 @@ namespace
 					outcome.Thrown = e.what();
 				}
 			}
-			// A script exception leaves the VM in its debug break state
-			Frame::Resume();
 
 			auto it = log.begin();
 			std::advance(it, mark);
@@ -670,4 +669,358 @@ TEST(GotoStateUnknownNameLeavesTheCurrentState)
 	f.Instance->GotoState("NoSuchState", NameString());
 
 	CHECK(f.Instance->GetStateName().IsNone());
+}
+
+namespace
+{
+	LocalVariableExpression* LocalOf(UProperty* variable)
+	{
+		LocalVariableExpression* expr = NewExpr<LocalVariableExpression>();
+		expr->Variable = variable;
+		return expr;
+	}
+
+	IntConstExpression* IntOf(int value)
+	{
+		IntConstExpression* expr = NewExpr<IntConstExpression>();
+		expr->Value = static_cast<uint32_t>(value);
+		return expr;
+	}
+
+	ArrayElementExpression* ElementOf(Expression* array, int index)
+	{
+		ArrayElementExpression* expr = NewExpr<ArrayElementExpression>();
+		expr->Array = array;
+		expr->Index = IntOf(index);
+		return expr;
+	}
+
+	LetExpression* Assign(Expression* left, Expression* right)
+	{
+		LetExpression* expr = NewExpr<LetExpression>();
+		expr->LeftSide = left;
+		expr->RightSide = right;
+		return expr;
+	}
+
+	UIntProperty* MakeIntLocal(const char* name, size_t offset, int dimension = 1)
+	{
+		UIntProperty* prop = GC::Alloc<UIntProperty>(name, nullptr, ObjectFlags::NoFlags);
+		prop->DataOffset = { offset, 1 };
+		prop->ValueType = ExpressionValueType::ValueInt;
+		prop->ArrayDimension = dimension;
+		return prop;
+	}
+
+	// A native that records the int it is called with
+	struct IntObserver
+	{
+		StatementFixture& Fixture;
+		UFunction* Func = nullptr;
+		std::vector<int> Seen;
+
+		IntObserver(StatementFixture& fixture, const char* name) : Fixture(fixture)
+		{
+			UIntProperty* parm = MakeIntLocal("Seen", 0);
+			parm->PropFlags = PropertyFlags::Parm;
+			Func = MakeNativeFunction(name, fixture.Class, { parm });
+			NativeFunctions::NativeByName[{ Func->Name, fixture.Class->Name }] = [this](UObject*, ExpressionValue* args) { Seen.push_back(args[0].ToInt()); };
+		}
+
+		~IntObserver() { NativeFunctions::NativeByName.erase({ Func->Name, Fixture.Class->Name }); }
+
+		IntObserver(const IntObserver&) = delete;
+		IntObserver& operator=(const IntObserver&) = delete;
+
+		FinalFunctionExpression* Call(Expression* arg)
+		{
+			FinalFunctionExpression* call = Fixture.CallOf(Func);
+			call->Args.push_back(arg);
+			return call;
+		}
+	};
+
+	// Two int arrays of three, Arr over {10, 20, 30} and Brr over {1, 2, 3}, and an int Out. The
+	// body fills the arrays; a test appends what it reads.
+	struct ArrayRig
+	{
+		UIntProperty* Arr = MakeIntLocal("Arr", 0, 3);
+		UIntProperty* Brr = MakeIntLocal("Brr", 3 * sizeof(int32_t), 3);
+		UIntProperty* Out = MakeIntLocal("Out", 6 * sizeof(int32_t));
+
+		UFunction* MakeFunction(StatementFixture& f, const char* name)
+		{
+			UFunction* func = f.MakeFunction(name);
+			func->StructParent = f.Class;
+			func->Properties.push_back(Arr);
+			func->Properties.push_back(Brr);
+			func->Properties.push_back(Out);
+			func->StructSize = 7 * sizeof(int32_t);
+			func->StructAlignment = alignof(int32_t);
+			for (int i = 0; i < 3; i++)
+			{
+				StatementFixture::Append(func, Assign(ElementOf(LocalOf(Arr), i), IntOf(10 * (i + 1))));
+				StatementFixture::Append(func, Assign(ElementOf(LocalOf(Brr), i), IntOf(i + 1)));
+			}
+			return func;
+		}
+
+		// Out = <array>[index]; Observe(Out);
+		void AppendRead(UFunction* func, IntObserver& observer, UIntProperty* array, int index)
+		{
+			StatementFixture::Append(func, Assign(LocalOf(Out), ElementOf(LocalOf(array), index)));
+			StatementFixture::Append(func, observer.Call(LocalOf(Out)));
+		}
+	};
+
+	const std::string OutOfRangePrefix = "Static array index out of range: ";
+}
+
+// The exception is thrown to the caller, and with no debugger attached nothing is left stopped: the
+// input gate of the engine reads this state and returns at once while it is not Running.
+TEST(ThrowExceptionWithNoDebuggerLeavesTheRunStateRunning)
+{
+	Frame::RunDebugger = nullptr;
+	bool thrown = false;
+	try
+	{
+		Frame::ThrowException("x");
+	}
+	catch (const std::exception&)
+	{
+		thrown = true;
+	}
+
+	CHECK_MSG(thrown, "ThrowException did not throw");
+	CHECK_MSG(Frame::RunState == FrameRunState::Running, "the run state is not Running after a caught exception");
+}
+
+// A native's own handler catches what the script raises inside it, logs it and goes on.
+TEST(ACaughtNativeExceptionLeavesTheRunStateRunning)
+{
+	StatementFixture f;
+	UFunction* thrower = f.MakeThrowingNative("StatementThrower");
+	NativeFunctions::NativeByName[{ thrower->Name, f.Class->Name }] = [](UObject*, ExpressionValue*) { Frame::ThrowException("x"); };
+
+	UFunction* func = f.MakeFunction("CaughtNativeBody");
+	StatementFixture::Append(func, f.CallOf(thrower));
+	StatementFixture::Append(func, f.Counting());
+	StatementFixture::AppendReturn(func);
+
+	RunOutcome outcome = f.Run(func);
+	NativeFunctions::NativeByName.erase({ thrower->Name, f.Class->Name });
+
+	CHECK_MSG(outcome.Thrown.empty(), "the exception escaped the native call: " + outcome.Thrown);
+	CHECK_MSG(CountLinesStarting(outcome.Added, "Script error: ") == 1, "expected one script error line, got " + Describe(outcome));
+	CHECK_EQ(f.Count, 1);
+	CHECK_MSG(Frame::RunState == FrameRunState::Running, "the run state is not Running after the native's exception was caught");
+}
+
+namespace
+{
+	// A class object to call a function on, with the metaclass a loaded class object has
+	UClass* MakeClassObject(const char* name)
+	{
+		static UClass* metaClass = GC::Alloc<UClass>("Class", nullptr, ObjectFlags::NoFlags);
+		UClass* cls = GC::Alloc<UClass>(name, nullptr, ObjectFlags::NoFlags);
+		cls->Class = metaClass;
+		return cls;
+	}
+}
+
+// The line names the class whose chain was searched. A class object is searched as itself: the
+// class of a class object is only ever Class, which says nothing about what was looked in.
+TEST(AMissingVirtualFunctionOnAClassObjectNamesTheSearchedClass)
+{
+	StatementFixture f;
+	UClass* searched = MakeClassObject("SearchedClass");
+	UFunction* func = f.MakeFunction("MissingOnClassBody");
+	StatementFixture::Append(func, StatementFixture::OnObject(searched, StatementFixture::VirtualCall("NoSuchClassFunction")));
+	StatementFixture::Append(func, f.Counting());
+	StatementFixture::AppendReturn(func);
+
+	RunOutcome outcome = f.Run(func);
+
+	CHECK_MSG(outcome.Thrown.empty(), "a missing function threw: " + outcome.Thrown);
+	CHECK_MSG(outcome.Added.size() == 1, "expected one log line, got " + Describe(outcome));
+	CHECK_EQ(outcome.Added[0].Text, "Script error: script function NoSuchClassFunction not found in SearchedClass");
+	CHECK_EQ(f.Count, 1);
+}
+
+TEST(AMissingGlobalFunctionOnAClassObjectNamesTheSearchedClass)
+{
+	StatementFixture f;
+	UClass* searched = MakeClassObject("SearchedClass");
+	UFunction* func = f.MakeFunction("MissingGlobalOnClassBody");
+	StatementFixture::Append(func, StatementFixture::OnObject(searched, StatementFixture::GlobalCall("NoSuchClassFunction")));
+	StatementFixture::Append(func, f.Counting());
+	StatementFixture::AppendReturn(func);
+
+	RunOutcome outcome = f.Run(func);
+
+	CHECK_MSG(outcome.Thrown.empty(), "a missing function threw: " + outcome.Thrown);
+	CHECK_MSG(outcome.Added.size() == 1, "expected one log line, got " + Describe(outcome));
+	CHECK_EQ(outcome.Added[0].Text, "Script error: script function NoSuchClassFunction not found in SearchedClass");
+	CHECK_EQ(f.Count, 1);
+}
+
+// An index past the array still reads the nearest element, and the script author is told where.
+TEST(StaticArrayOutOfRangeIndexLogsTheSiteAndClamps)
+{
+	StatementFixture f;
+	IntObserver observer(f, "StatementObserveClamped");
+	ArrayRig rig;
+	UFunction* fnA = rig.MakeFunction(f, "FnA");
+	rig.AppendRead(fnA, observer, rig.Arr, 7);
+	StatementFixture::AppendReturn(fnA);
+	UFunction* fnB = rig.MakeFunction(f, "FnB");
+	rig.AppendRead(fnB, observer, rig.Arr, -1);
+	StatementFixture::AppendReturn(fnB);
+
+	RunOutcome a = f.Run(fnA);
+	RunOutcome b = f.Run(fnB);
+
+	CHECK_MSG(a.Thrown.empty() && b.Thrown.empty(), "an out of range index threw: " + a.Thrown + b.Thrown);
+	CHECK_MSG(observer.Seen == std::vector<int>({ 30, 10 }), "the clamped reads were not the last and the first element");
+	CHECK_MSG(a.Added.size() == 1, "expected one log line for FnA, got " + Describe(a));
+	CHECK_MSG(b.Added.size() == 1, "expected one log line for FnB, got " + Describe(b));
+	if (a.Added.size() == 1)
+		CHECK_EQ(a.Added[0].Text, OutOfRangePrefix + f.ClassName() + ".FnA Arr index 7 of 3");
+	if (b.Added.size() == 1)
+		CHECK_EQ(b.Added[0].Text, OutOfRangePrefix + f.ClassName() + ".FnB Arr index -1 of 3");
+}
+
+// One line per site and per level: a loop that reads past the end every tick must not fill the log.
+TEST(StaticArrayOutOfRangeReadsLogOncePerSitePerLevel)
+{
+	StatementFixture f;
+	IntObserver observer(f, "StatementObserveCapped");
+	ArrayRig rig;
+	UFunction* func = rig.MakeFunction(f, "CappedBody");
+	rig.AppendRead(func, observer, rig.Arr, 7);
+	rig.AppendRead(func, observer, rig.Arr, 7);
+	rig.AppendRead(func, observer, rig.Brr, 9);
+	StatementFixture::AppendReturn(func);
+
+	RunOutcome first = f.Run(func);
+	CHECK_MSG(CountLinesStarting(first.Added, OutOfRangePrefix) == 2, "expected one line for each of two sites, got " + Describe(first));
+
+	RunOutcome again = f.Run(func);
+	CHECK_MSG(CountLinesStarting(again.Added, OutOfRangePrefix) == 0, "a site logged twice in one level: " + Describe(again));
+
+	// A level change releases the sites
+	CallEvent(f.Instance, EventName::NotifyLevelChange);
+	RunOutcome next = f.Run(func);
+	CHECK_MSG(CountLinesStarting(next.Added, OutOfRangePrefix) == 2, "the sites were not released at a level change: " + Describe(next));
+}
+
+TEST(StaticArrayInRangeIndexLogsNothing)
+{
+	StatementFixture f;
+	IntObserver observer(f, "StatementObserveInRange");
+	ArrayRig rig;
+	UFunction* func = rig.MakeFunction(f, "InRangeBody");
+	rig.AppendRead(func, observer, rig.Arr, 0);
+	rig.AppendRead(func, observer, rig.Arr, 2);
+	StatementFixture::AppendReturn(func);
+
+	RunOutcome outcome = f.Run(func);
+
+	CHECK_MSG(outcome.Thrown.empty(), "an in range index threw: " + outcome.Thrown);
+	CHECK_MSG(observer.Seen == std::vector<int>({ 10, 30 }), "the reads were not the first and the last element");
+	CHECK_MSG(outcome.Added.empty(), "an in range index logged: " + Describe(outcome));
+}
+
+// Slot = MakeSlots().Slots[1]; Observe(Slot); with Slots a static array of a struct the call returns.
+// The struct is owned by the value the call produced, and the member array is indexed where it is,
+// so the element is read from storage that has to outlive the member expression. A release build
+// that freed it failed this test every time it was tried; the sanitizer build also reports the read.
+TEST(AStaticArrayMemberOfATemporaryStructIsReadFromACopy)
+{
+	StatementFixture f;
+	IntObserver observer(f, "StatementObserveSlot");
+
+	UIntProperty* slots = MakeIntLocal("Slots", 0, 3);
+	UStruct* slotsStruct = GC::Alloc<UStruct>("SlotsStruct", nullptr, ObjectFlags::NoFlags);
+	slotsStruct->Properties.push_back(slots);
+	slotsStruct->StructSize = 3 * sizeof(int32_t);
+	slotsStruct->StructAlignment = alignof(int32_t);
+
+	UStructProperty* returned = GC::Alloc<UStructProperty>("ReturnValue", nullptr, ObjectFlags::NoFlags);
+	returned->Struct = slotsStruct;
+	returned->ValueType = ExpressionValueType::ValueStruct;
+	returned->DataOffset = { 0, 1 };
+	returned->PropFlags = PropertyFlags::Parm | PropertyFlags::ReturnParm;
+	UFunction* makeSlots = MakeNativeFunction("StatementMakeSlots", f.Class, { returned });
+	NativeFunctions::NativeByName[{ makeSlots->Name, f.Class->Name }] = [slots](UObject*, ExpressionValue* args)
+	{
+		ExpressionValue member = args[0].Member(slots);
+		for (int i = 0; i < 3; i++)
+			member.ItemAt(i).Store(ExpressionValue::IntValue(10 * (i + 1)));
+	};
+
+	UIntProperty* slot = MakeIntLocal("Slot", 0);
+	UFunction* func = f.MakeFunction("TemporaryArrayMemberBody");
+	func->Properties.push_back(slot);
+	func->StructSize = sizeof(int32_t);
+	func->StructAlignment = alignof(int32_t);
+
+	StructMemberExpression* member = NewExpr<StructMemberExpression>();
+	member->Field = slots;
+	member->Value = f.CallOf(makeSlots);
+	StatementFixture::Append(func, Assign(LocalOf(slot), ElementOf(member, 1)));
+	StatementFixture::Append(func, observer.Call(LocalOf(slot)));
+	StatementFixture::AppendReturn(func);
+
+	RunOutcome outcome = f.Run(func);
+	NativeFunctions::NativeByName.erase({ makeSlots->Name, f.Class->Name });
+
+	CHECK_MSG(outcome.Thrown.empty(), "the statement threw: " + outcome.Thrown);
+	CHECK_MSG(observer.Seen == std::vector<int>({ 20 }), "the element read was not the second slot of the returned struct");
+}
+
+// function int Inner() { return MakeSlots().Slots[1]; }  Observe(Inner());
+// The element is the statement's result, so it still points into the returned struct when the
+// statement ends. The caller must get the number, not a read of the struct after it was freed.
+TEST(AStaticArrayElementOfATemporaryStructIsReturnedByValue)
+{
+	StatementFixture f;
+	IntObserver observer(f, "StatementObserveReturned");
+
+	UIntProperty* slots = MakeIntLocal("Slots", 0, 3);
+	UStruct* slotsStruct = GC::Alloc<UStruct>("ReturnedSlotsStruct", nullptr, ObjectFlags::NoFlags);
+	slotsStruct->Properties.push_back(slots);
+	slotsStruct->StructSize = 3 * sizeof(int32_t);
+	slotsStruct->StructAlignment = alignof(int32_t);
+
+	UStructProperty* returned = GC::Alloc<UStructProperty>("ReturnValue", nullptr, ObjectFlags::NoFlags);
+	returned->Struct = slotsStruct;
+	returned->ValueType = ExpressionValueType::ValueStruct;
+	returned->DataOffset = { 0, 1 };
+	returned->PropFlags = PropertyFlags::Parm | PropertyFlags::ReturnParm;
+	UFunction* makeSlots = MakeNativeFunction("StatementMakeReturnedSlots", f.Class, { returned });
+	NativeFunctions::NativeByName[{ makeSlots->Name, f.Class->Name }] = [slots](UObject*, ExpressionValue* args)
+	{
+		ExpressionValue member = args[0].Member(slots);
+		for (int i = 0; i < 3; i++)
+			member.ItemAt(i).Store(ExpressionValue::IntValue(100 + i));
+	};
+
+	StructMemberExpression* member = NewExpr<StructMemberExpression>();
+	member->Field = slots;
+	member->Value = f.CallOf(makeSlots);
+	ReturnExpression* returnElement = NewExpr<ReturnExpression>();
+	returnElement->Value = ElementOf(member, 1);
+	UFunction* inner = f.MakeFunction("ReturnElementBody");
+	StatementFixture::Append(inner, returnElement);
+
+	UFunction* func = f.MakeFunction("ObserveReturnedElementBody");
+	StatementFixture::Append(func, observer.Call(f.CallOf(inner)));
+	StatementFixture::AppendReturn(func);
+
+	RunOutcome outcome = f.Run(func);
+	NativeFunctions::NativeByName.erase({ makeSlots->Name, f.Class->Name });
+
+	CHECK_MSG(outcome.Thrown.empty(), "the statement threw: " + outcome.Thrown);
+	CHECK_MSG(observer.Seen == std::vector<int>({ 101 }), "the caller did not get the second slot of the returned struct");
 }

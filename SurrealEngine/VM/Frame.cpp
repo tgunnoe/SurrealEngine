@@ -13,6 +13,8 @@
 #include "Utils/AlignedAlloc.h"
 #include "Commandlet/VM/DisassemblyCommandlet.h"
 #include <cassert>
+#include <set>
+#include <forward_list>
 
 Array<TraceFilter> Frame::TraceEntries;
 std::function<void()> Frame::RunDebugger;
@@ -182,12 +184,13 @@ bool Frame::AddBreakpoint(const NameString& clsName, const NameString& funcName,
 	return false;
 }
 
+// Only a debugger resumes from a break, so only a debugger may leave the VM stopped: the engine
+// drops key and mouse input while the state is not Running, which without one would be for good.
 void Frame::Break()
 {
-	RunState = FrameRunState::DebugBreak;
-
 	if (RunDebugger)
 	{
+		RunState = FrameRunState::DebugBreak;
 		engine->audiodev->BreakpointTriggered();
 		RunDebugger();
 	}
@@ -235,6 +238,34 @@ void Frame::ThrowException(const std::string& text)
 
 	ExceptionText = text;
 	Break();
+}
+
+namespace
+{
+	// The sites of the running level that have already said so: a function, a property.
+	std::set<std::string> OutOfRangeSites;
+
+	// A static array index the script got wrong still reads the nearest element, as the original
+	// does, so this only tells the script's author where it happened. One line per site and level:
+	// a loop that reads past the end every tick would otherwise fill the log.
+	void ReportOutOfRangeIndex(const ExpressionValue& array, int index)
+	{
+		UProperty* prop = array.GetVariableProperty();
+		if (index >= 0 && index < prop->ArrayDimension)
+			return;
+
+		std::string function = Frame::Callstack.empty() ? std::string("unknown function") : Frame::Callstack.back()->GetName();
+		std::string site = function + " " + prop->Name.ToString();
+		if (!OutOfRangeSites.insert(site).second)
+			return;
+
+		LogMessage("Static array index out of range: " + site + " index " + std::to_string(index) + " of " + std::to_string(prop->ArrayDimension));
+	}
+}
+
+void Frame::ForgetOutOfRangeSites()
+{
+	OutOfRangeSites.clear();
 }
 
 std::string debugCallstack;
@@ -369,14 +400,12 @@ ExpressionValue Frame::Call(UFunction* func, UObject* instance, const ArrayView<
 				// An arg may be missing (trailing optional args), or be a Nothing value
 				// (skipped optional arg, None context, nested call that returned early).
 				// Storing Nothing into a struct or array parameter would copy from a null
-				// pointer, so such an arg gets the property's default value as upstream
-				// does, except an array: DefaultValue builds no array for it, and the
-				// storage constructed above already is the default.
+				// pointer, so such an arg gets the property's default value as upstream does.
 				if (argindex < args.size() && args[argindex].GetType() != ExpressionValueType::Nothing)
 				{
 					lvalue.Store(args[argindex]);
 				}
-				else if (prop->ValueType != ExpressionValueType::ValueArray)
+				else
 				{
 					lvalue.Store(ExpressionValue::DefaultValue(prop));
 				}
@@ -895,6 +924,10 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 	int enterValueEnd = vmstack.valueEnd;
 	int enterContextEnd = vmstack.contextEnd;
 
+	// The structs that expressions of this statement returned and took an array member of. The
+	// member is read in place, so its owner has to live as long as the statement does.
+	std::forward_list<ExpressionValue> memberOwners;
+
 	try
 	{
 		ExpressionEvalResult result;
@@ -1285,6 +1318,7 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 					ExpressionValue arrayval = std::move(PopValue());
 					if (arrayval.IsVariable())
 					{
+						ReportOutOfRangeIndex(arrayval, index);
 						PushValue(arrayval.ItemAt(index));
 					}
 					else
@@ -1483,16 +1517,24 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 				else
 				{
 					ExpressionValue val = std::move(PopValue());
-					ExpressionValue member = val.Member(static_cast<StructMemberExpression*>(expr)->Field);
-					// A struct that is the result of an expression owns its data, and the member points
-					// into it, but val ends with this case. Copy the member out, so the pushed value does
-					// not read memory that is gone. A struct that lives in a variable keeps pointing at
-					// the variable, which a statement may assign to. A member that is itself a static array
-					// of a temporary stays a reference, because a copy would no longer index, so it
-					// still points into storage that ends with this case. That read is unfixed.
-					if (!val.IsVariable() && static_cast<StructMemberExpression*>(expr)->Field->ArrayDimension == 1)
-						member.Load();
-					PushValue(std::move(member));
+					UProperty* field = static_cast<StructMemberExpression*>(expr)->Field;
+					if (!val.IsVariable() && field->ArrayDimension != 1)
+					{
+						// A struct that is the result of an expression owns its data, and val ends with this
+						// case. A static array member can only be indexed where it is, so the struct moves to
+						// memberOwners and the member points into it until the statement ends.
+						memberOwners.push_front(std::move(val));
+						PushValue(memberOwners.front().Member(field));
+					}
+					else
+					{
+						ExpressionValue member = val.Member(field);
+						// Any other member of such a struct is copied out for the same reason. A struct that
+						// lives in a variable keeps pointing at the variable, which a statement may assign to.
+						if (!val.IsVariable())
+							member.Load();
+						PushValue(std::move(member));
+					}
 					PopExpr();
 				}
 				break;
@@ -2045,7 +2087,7 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 					{
 						// Logged as a script error and the statement goes on with Nothing, so one missing
 						// function does not stop the script that called it
-						LogMessage("Script error: script function " + funcExpr->Name.ToString() + " not found in " + context->Class->Name.ToString());
+						LogMessage("Script error: script function " + funcExpr->Name.ToString() + " not found in " + contextClass->Name.ToString());
 						for (size_t i = 0, count = funcExpr->Args.size(); i < count; i++)
 							PopValue();
 						PushValue(ExpressionValue::NothingValue());
@@ -2116,7 +2158,7 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 
 					if (!found)
 					{
-						LogMessage("Script error: script function " + funcExpr->Name.ToString() + " not found in " + context->Class->Name.ToString());
+						LogMessage("Script error: script function " + funcExpr->Name.ToString() + " not found in " + contextClass->Name.ToString());
 						PopValues(funcExpr->Args.size());
 						PushValue(ExpressionValue::NothingValue());
 						PopExpr();
@@ -2224,6 +2266,10 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 
 		if (vmstack.valueEnd > enterValueEnd)
 			result.Value = std::move(PopValue());
+
+		// A result that still points into a struct the statement owned would outlive it
+		if (!memberOwners.empty() && result.Value.IsVariable())
+			result.Value.Load();
 
 		assert(enterExprEnd == vmstack.exprEnd);
 		assert(enterValueEnd == vmstack.valueEnd);
