@@ -934,7 +934,7 @@ TEST(StaticArrayInRangeIndexLogsNothing)
 // Slot = MakeSlots().Slots[1]; Observe(Slot); with Slots a static array of a struct the call returns.
 // The struct is owned by the value the call produced, and the member array is indexed where it is,
 // so the element is read from storage that has to outlive the member expression. A release build
-// usually still reads the right number from the freed block; the sanitizer build reports the read.
+// that freed it failed this test every time it was tried; the sanitizer build also reports the read.
 TEST(AStaticArrayMemberOfATemporaryStructIsReadFromACopy)
 {
 	StatementFixture f;
@@ -977,4 +977,50 @@ TEST(AStaticArrayMemberOfATemporaryStructIsReadFromACopy)
 
 	CHECK_MSG(outcome.Thrown.empty(), "the statement threw: " + outcome.Thrown);
 	CHECK_MSG(observer.Seen == std::vector<int>({ 20 }), "the element read was not the second slot of the returned struct");
+}
+
+// function int Inner() { return MakeSlots().Slots[1]; }  Observe(Inner());
+// The element is the statement's result, so it still points into the returned struct when the
+// statement ends. The caller must get the number, not a read of the struct after it was freed.
+TEST(AStaticArrayElementOfATemporaryStructIsReturnedByValue)
+{
+	StatementFixture f;
+	IntObserver observer(f, "StatementObserveReturned");
+
+	UIntProperty* slots = MakeIntLocal("Slots", 0, 3);
+	UStruct* slotsStruct = GC::Alloc<UStruct>("ReturnedSlotsStruct", nullptr, ObjectFlags::NoFlags);
+	slotsStruct->Properties.push_back(slots);
+	slotsStruct->StructSize = 3 * sizeof(int32_t);
+	slotsStruct->StructAlignment = alignof(int32_t);
+
+	UStructProperty* returned = GC::Alloc<UStructProperty>("ReturnValue", nullptr, ObjectFlags::NoFlags);
+	returned->Struct = slotsStruct;
+	returned->ValueType = ExpressionValueType::ValueStruct;
+	returned->DataOffset = { 0, 1 };
+	returned->PropFlags = PropertyFlags::Parm | PropertyFlags::ReturnParm;
+	UFunction* makeSlots = MakeNativeFunction("StatementMakeReturnedSlots", f.Class, { returned });
+	NativeFunctions::NativeByName[{ makeSlots->Name, f.Class->Name }] = [slots](UObject*, ExpressionValue* args)
+	{
+		ExpressionValue member = args[0].Member(slots);
+		for (int i = 0; i < 3; i++)
+			member.ItemAt(i).Store(ExpressionValue::IntValue(100 + i));
+	};
+
+	StructMemberExpression* member = NewExpr<StructMemberExpression>();
+	member->Field = slots;
+	member->Value = f.CallOf(makeSlots);
+	ReturnExpression* returnElement = NewExpr<ReturnExpression>();
+	returnElement->Value = ElementOf(member, 1);
+	UFunction* inner = f.MakeFunction("ReturnElementBody");
+	StatementFixture::Append(inner, returnElement);
+
+	UFunction* func = f.MakeFunction("ObserveReturnedElementBody");
+	StatementFixture::Append(func, observer.Call(f.CallOf(inner)));
+	StatementFixture::AppendReturn(func);
+
+	RunOutcome outcome = f.Run(func);
+	NativeFunctions::NativeByName.erase({ makeSlots->Name, f.Class->Name });
+
+	CHECK_MSG(outcome.Thrown.empty(), "the statement threw: " + outcome.Thrown);
+	CHECK_MSG(observer.Seen == std::vector<int>({ 101 }), "the caller did not get the second slot of the returned struct");
 }

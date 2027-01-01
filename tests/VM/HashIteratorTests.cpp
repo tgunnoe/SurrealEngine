@@ -15,6 +15,9 @@
 // The collision hash files an actor under every cell its box touches, so an actor wider than a cell
 // is stored more than once. A query that walks the cells must still yield it once: a script that
 // counts the actors around it, or damages each of them, would otherwise do it twice.
+//
+// RadiusActorsIterator never reads the collision hash, so its test stays green with all duplicate
+// removal disabled and pins only the iterator's own list. The other two query the collision hash.
 
 namespace
 {
