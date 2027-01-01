@@ -96,8 +96,9 @@ ScriptCallSkip SkipReasonFor(UObject* context, const NameString& name)
 
 ExpressionValue CallEvent(UObject* Context, EventName eventname, Array<ExpressionValue> args, bool allowDeleted)
 {
-	// Every change of level sends this, before the old level goes: it is the VM's only notice that
-	// what it remembered about a level is done with
+	// Leaving a loaded level sends this before the level goes, a loaded save included; the first map
+	// after start-up does not, as no level is there to leave. It is the VM's only notice that what it
+	// remembered about a level is done with
 	if (eventname == EventName::NotifyLevelChange)
 		Frame::ForgetOutOfRangeSites();
 
