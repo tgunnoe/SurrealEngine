@@ -122,7 +122,14 @@ bool UActor::SetLocation(const vec3& newLocation)
 
 bool UActor::SetRotation(const Rotator& newRotation)
 {
-	// To do: return false if there isn't room
+	// A moving brush turns through the same step as its moves, so that its turn meets the same
+	// encroach events and its collision registration follows the turn.
+	if (Brush() && bMovable() && !bStatic())
+	{
+		if (TryMovePose(vec3(0.0f), newRotation, false, false).Fraction == 0.0f)
+			return false;
+		return true;
+	}
 
 	Rotator delta = newRotation - Rotation();
 	Rotation() = newRotation;
@@ -634,6 +641,13 @@ static EncroachedActor EncroachedActorOf(UActor* actor)
 
 CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlocking)
 {
+	return TryMovePose(delta, std::nullopt, dryRun, isOwnBaseBlocking);
+}
+
+// A step of a moving brush moves and turns it together, so that everything the step meets is
+// found by one gather at the pose the step ends in, and a step the script stops is undone as a whole.
+CollisionHit UActor::TryMovePose(const vec3& delta, const std::optional<Rotator>& newRotation, bool dryRun, bool isOwnBaseBlocking)
+{
 	// Static and non-movable objects can't move
 	if (bStatic() || !bMovable())
 	{
@@ -642,8 +656,13 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 		return hit;
 	}
 
+	Rotator turn(0, 0, 0);
+	if (newRotation)
+		turn = *newRotation - Rotation();
+	bool turns = turn.Pitch != 0 || turn.Yaw != 0 || turn.Roll != 0;
+
 	// Avoid moving if movement is too small as the physics code doesn't like very small numbers
-	if (dot(delta, delta) < 0.00000001f)
+	if (dot(delta, delta) < 0.00000001f && !turns)
 		return {};
 
 	// Analyze what we will hit if we move as requested and stop if it is the level or a blocking actor
@@ -692,9 +711,13 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 
 	vec3 actuallyMoved = delta * blockingHit.Fraction;
 	vec3 OldLocation = Location();
+	Rotator oldRotation = Rotation();
 
+	// The hash holds the box the brush trace reads, which follows the rotation, so a turn re-registers too.
 	XLevel()->Collision.RemoveFromCollision(this);
 	Location() += actuallyMoved;
+	if (turns)
+		Rotation() = *newRotation;
 	XLevel()->Collision.AddToCollision(this);
 
 	// A moving brush that the script stops has to take its passengers back with it, so what each one
@@ -704,6 +727,8 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 	{
 		UActor* Actor;
 		vec3 Moved;
+		Rotator Turned;
+		int ViewYawTurned;
 	};
 	std::vector<PassengerStep> passengerSteps;
 
@@ -713,10 +738,45 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 		vec3 passengerOldLocation = basedActor->Location();
 		basedActor->TryMove(actuallyMoved, false, false);
 		if (notifyEncroachment)
-			passengerSteps.push_back({ basedActor, basedActor->Location() - passengerOldLocation });
+			passengerSteps.push_back({ basedActor, basedActor->Location() - passengerOldLocation, Rotator(0, 0, 0), 0 });
 		// UnrealScript events triggered in TryMove can call methods such as SetBase or Destroy, so need to guard while iterating.
 		if (i < BasedActors.size() && BasedActors[i] == basedActor)
 			i++;
+	}
+
+	if (turns)
+	{
+		struct PassengerPose
+		{
+			UActor* Actor;
+			vec3 Location;
+			Rotator Rotation;
+			int ViewYaw;
+		};
+		auto poseOf = [](UActor* actor) {
+			UPawn* pawn = UObject::TryCast<UPawn>(actor);
+			return PassengerPose{ actor, actor->Location(), actor->Rotation(), pawn ? pawn->ViewRotation().Yaw : 0 };
+		};
+		std::vector<PassengerPose> before;
+		if (notifyEncroachment)
+		{
+			for (UActor* basedActor : BasedActors)
+			{
+				if (basedActor)
+					before.push_back(poseOf(basedActor));
+			}
+		}
+
+		TurnBasedActors(turn);
+
+		for (const PassengerPose& pose : before)
+		{
+			if (!pose.Actor->bDeleteMe())
+			{
+				PassengerPose after = poseOf(pose.Actor);
+				passengerSteps.push_back({ pose.Actor, after.Location - pose.Location, after.Rotation - pose.Rotation, after.ViewYaw - pose.ViewYaw });
+			}
+		}
 	}
 
 	// Notify actor of encroachment
@@ -732,13 +792,23 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 				{
 					XLevel()->Collision.RemoveFromCollision(this);
 					Location() = OldLocation;
+					Rotation() = oldRotation;
 					XLevel()->Collision.AddToCollision(this);
 
 					// Actors that were deleted by the events are gone and stay where they are
 					for (const PassengerStep& step : passengerSteps)
 					{
-						if (!step.Actor->bDeleteMe())
-							step.Actor->TryMove(-step.Moved, false, false);
+						if (step.Actor->bDeleteMe())
+							continue;
+
+						step.Actor->TryMove(-step.Moved, false, false);
+						if (step.Turned.Pitch != 0 || step.Turned.Yaw != 0 || step.Turned.Roll != 0)
+							step.Actor->SetRotation(step.Actor->Rotation() - step.Turned);
+						if (step.ViewYawTurned != 0)
+						{
+							if (UPawn* pawn = UObject::TryCast<UPawn>(step.Actor))
+								pawn->ViewRotation().Yaw -= step.ViewYawTurned;
+						}
 					}
 
 					CollisionHit hit;

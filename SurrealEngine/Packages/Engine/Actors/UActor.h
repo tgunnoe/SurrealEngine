@@ -908,6 +908,7 @@ private:
 	void AddBasedActor(UActor* actor);
 	void RemoveBasedActor(UActor* actor);
 	void TurnBasedActors(const Rotator& deltaRotation);
+	CollisionHit TryMovePose(const vec3& delta, const std::optional<Rotator>& newRotation, bool dryRun, bool isOwnBaseBlocking);
 
 	// TODO: Compare behavior more closely with original engine. Might differ depending on game.
 };
