@@ -182,12 +182,13 @@ bool Frame::AddBreakpoint(const NameString& clsName, const NameString& funcName,
 	return false;
 }
 
+// Only a debugger resumes from a break, so only a debugger may leave the VM stopped: the engine
+// drops key and mouse input while the state is not Running, which without one would be for good.
 void Frame::Break()
 {
-	RunState = FrameRunState::DebugBreak;
-
 	if (RunDebugger)
 	{
+		RunState = FrameRunState::DebugBreak;
 		engine->audiodev->BreakpointTriggered();
 		RunDebugger();
 	}

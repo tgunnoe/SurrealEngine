@@ -38,7 +38,6 @@ namespace
 	{
 		Array<LogMessageLine> Added;
 		std::string Thrown; // what escaped the call, empty when nothing did
-		FrameRunState StateAfter = FrameRunState::Running; // the VM's run state when the call returned
 	};
 
 	struct StatementFixture
@@ -67,7 +66,6 @@ namespace
 			NativeFunctions::NativeByName.erase({ CountFunc->Name, Class->Name });
 			Frame::Traces.clear();
 			Frame::TraceEntries.clear();
-			Frame::Resume();
 		}
 
 		StatementFixture(const StatementFixture&) = delete;
@@ -175,9 +173,6 @@ namespace
 					outcome.Thrown = e.what();
 				}
 			}
-			outcome.StateAfter = Frame::RunState;
-			// A script exception leaves the VM in its debug break state
-			Frame::Resume();
 
 			auto it = log.begin();
 			std::advance(it, mark);
@@ -816,7 +811,7 @@ TEST(ACaughtNativeExceptionLeavesTheRunStateRunning)
 	CHECK_MSG(outcome.Thrown.empty(), "the exception escaped the native call: " + outcome.Thrown);
 	CHECK_MSG(CountLinesStarting(outcome.Added, "Script error: ") == 1, "expected one script error line, got " + Describe(outcome));
 	CHECK_EQ(f.Count, 1);
-	CHECK_MSG(outcome.StateAfter == FrameRunState::Running, "the run state is not Running after the native's exception was caught");
+	CHECK_MSG(Frame::RunState == FrameRunState::Running, "the run state is not Running after the native's exception was caught");
 }
 
 namespace
