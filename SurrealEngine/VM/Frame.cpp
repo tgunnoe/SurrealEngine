@@ -13,6 +13,7 @@
 #include "Utils/AlignedAlloc.h"
 #include "Commandlet/VM/DisassemblyCommandlet.h"
 #include <cassert>
+#include <set>
 
 Array<TraceFilter> Frame::TraceEntries;
 std::function<void()> Frame::RunDebugger;
@@ -236,6 +237,34 @@ void Frame::ThrowException(const std::string& text)
 
 	ExceptionText = text;
 	Break();
+}
+
+namespace
+{
+	// The sites of the running level that have already said so: a function, a property.
+	std::set<std::string> OutOfRangeSites;
+
+	// A static array index the script got wrong still reads the nearest element, as the original
+	// does, so this only tells the script's author where it happened. One line per site and level:
+	// a loop that reads past the end every tick would otherwise fill the log.
+	void ReportOutOfRangeIndex(const ExpressionValue& array, int index)
+	{
+		UProperty* prop = array.GetVariableProperty();
+		if (index >= 0 && index < prop->ArrayDimension)
+			return;
+
+		std::string function = Frame::Callstack.empty() ? std::string("unknown function") : Frame::Callstack.back()->GetName();
+		std::string site = function + " " + prop->Name.ToString();
+		if (!OutOfRangeSites.insert(site).second)
+			return;
+
+		LogMessage("Static array index out of range: " + site + " index " + std::to_string(index) + " of " + std::to_string(prop->ArrayDimension));
+	}
+}
+
+void Frame::ForgetOutOfRangeSites()
+{
+	OutOfRangeSites.clear();
 }
 
 std::string debugCallstack;
@@ -1286,6 +1315,7 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 					ExpressionValue arrayval = std::move(PopValue());
 					if (arrayval.IsVariable())
 					{
+						ReportOutOfRangeIndex(arrayval, index);
 						PushValue(arrayval.ItemAt(index));
 					}
 					else

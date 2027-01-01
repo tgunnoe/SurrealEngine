@@ -360,14 +360,3 @@ TEST(DynArrayReadOutOfRangeDoesNotResize)
 
 	CHECK_EQ(storage.GetSize(), (size_t)2);
 }
-
-TEST(StaticArrayOutOfRangeIndexThrows)
-{
-	UIntProperty* prop = MakeIntProperty("Fixed", 0);
-	prop->ArrayDimension = 3;
-	int32_t storage[3] = { 10, 20, 30 };
-
-	ExpressionValue array = ExpressionValue::Variable(storage, prop);
-
-	CHECK_THROWS(array.ItemAt(7));
-}

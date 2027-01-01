@@ -94,6 +94,9 @@ public:
 	static void StepOut();
 	static void ThrowException(const std::string& text);
 
+	// A level change starts the out of range index reports over, so each level says its own once.
+	static void ForgetOutOfRangeSites();
+
 	static std::unique_ptr<Iterator> CreatedIterator;
 
 	Frame(UObject* instance, UStruct* func, size_t statementIndex, bool isStateFrame);

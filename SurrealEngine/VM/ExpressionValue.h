@@ -161,6 +161,7 @@ public:
 
 	ExpressionValueType GetType() const { return Type; }
 	bool IsVariable() const { return VariableProperty; }
+	UProperty* GetVariableProperty() const { return VariableProperty; }
 
 	ExpressionValue ItemAt(int index)
 	{
