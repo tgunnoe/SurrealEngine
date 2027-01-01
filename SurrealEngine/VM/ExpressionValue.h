@@ -380,6 +380,13 @@ inline ExpressionValue ExpressionValue::DefaultValue(UProperty* prop)
 		v.Ptr = v.GetStructValue()->Ptr;
 		return v;
 	}
+	case ExpressionValueType::ValueArray:
+	{
+		ExpressionValue v(prop->ValueType);
+		v.GetArrayValue()->Init(static_cast<UArrayProperty*>(prop));
+		v.Ptr = v.GetArrayValue()->Ptr;
+		return v;
+	}
 	case ExpressionValueType::ValueCoords: return CoordsValue({});
 	case ExpressionValueType::ValueQuat: return QuatValue({});
 	}
