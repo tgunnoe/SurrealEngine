@@ -700,12 +700,9 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 	// Notify actor of encroachment
 	if (notifyEncroachment)
 	{
-		Array<UActor*> encroachingActors = XLevel()->Collision.EncroachingActors(this);
+		Array<UActor*> encroachingActors = XLevel()->Collision.EncroachingActors(this, *Brush());
 		for (UActor* actor : encroachingActors)
 		{
-			if (actor == this || actor->Brush())
-				continue;
-
 			if (HitBlocks(movingActor(), TargetOf(actor, HitKind::Actor, false, false), false))
 			{
 				bool stopMovement = CallEvent(this, EventName::EncroachingOn, { ExpressionValue::ObjectValue(actor) }).ToBool();
@@ -731,9 +728,6 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 
 		for (UActor* actor : encroachingActors)
 		{
-			if (actor == this)
-				continue;
-
 			if (HitBlocks(movingActor(), TargetOf(actor, HitKind::Actor, false, false), false))
 				CallEvent(actor, EventName::EncroachedBy, { ExpressionValue::ObjectValue(this) }).ToBool();
 		}

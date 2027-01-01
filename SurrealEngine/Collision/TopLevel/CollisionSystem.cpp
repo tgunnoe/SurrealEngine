@@ -93,10 +93,10 @@ Array<UActor*> CollisionSystem::CollidingActors(const vec3& origin, float height
 	return overlap.CollidingActors(origin, height, radius);
 }
 
-Array<UActor*> CollisionSystem::EncroachingActors(UActor* actor)
+Array<UActor*> CollisionSystem::EncroachingActors(UActor* actor, UModel& brush)
 {
 	OverlapTester overlap(this);
-	return overlap.EncroachingActors(actor);
+	return overlap.EncroachingActors(actor, brush);
 }
 
 void CollisionSystem::SetLevel(ULevelInfo* levelInfo, ULevel* level)
