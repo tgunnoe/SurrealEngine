@@ -788,14 +788,16 @@ void D3D11RenderDevice::CreateScenePass()
 
 	CreateSceneSamplers();
 
-	for (int i = 0; i < 2; i++)
+	for (int i = 0; i < 4; i++)
 	{
 		D3D11_RASTERIZER_DESC rasterizerDesc = {};
 		rasterizerDesc.FillMode = D3D11_FILL_SOLID;
 		rasterizerDesc.CullMode = D3D11_CULL_NONE;
 		rasterizerDesc.FrontCounterClockwise = FALSE;
 		rasterizerDesc.DepthClipEnable = FALSE; // Avoid clipping the weapon. The UE1 engine clips the geometry anyway.
-		rasterizerDesc.MultisampleEnable = i == 1 ? TRUE : FALSE;
+		rasterizerDesc.MultisampleEnable = (i % 2) == 1 ? TRUE : FALSE;
+		rasterizerDesc.DepthBias = i > 1 ? -128 : 0;
+		rasterizerDesc.SlopeScaledDepthBias = i > 1 ? -1.0f : 0;
 		HRESULT result = Device->CreateRasterizerState(&rasterizerDesc, ScenePass.RasterizerState[i].TypedInitPtr());
 		ThrowIfFailed(result, "CreateRasterizerState(ScenePass.Pipelines.RasterizerState) failed");
 		SetDebugName(ScenePass.RasterizerState[i], "ScenePass.RasterizerState");
@@ -881,6 +883,21 @@ void D3D11RenderDevice::CreateScenePass()
 			ScenePass.Pipelines[i].PixelShader = ScenePass.PixelShader;
 
 		ScenePass.Pipelines[i].PrimitiveTopology = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+
+		if ((i & 3) == 3 || i == 32)
+		{
+			ScenePass.Pipelines[i].RasterizerState[0] = ScenePass.RasterizerState[0];
+			ScenePass.Pipelines[i].RasterizerState[1] = ScenePass.RasterizerState[1];
+		}
+		else
+		{
+			ScenePass.Pipelines[i].RasterizerState[0] = ScenePass.RasterizerState[2];
+			ScenePass.Pipelines[i].RasterizerState[1] = ScenePass.RasterizerState[3];
+		}
+
+		ScenePass.TilePipelines[i] = ScenePass.Pipelines[i];
+		ScenePass.TilePipelines[i].RasterizerState[0] = ScenePass.RasterizerState[0];
+		ScenePass.TilePipelines[i].RasterizerState[1] = ScenePass.RasterizerState[1];
 	}
 
 	// Line pipeline
@@ -912,6 +929,8 @@ void D3D11RenderDevice::CreateScenePass()
 
 		ScenePass.LinePipeline[i].PixelShader = ScenePass.PixelShader;
 		ScenePass.LinePipeline[i].PrimitiveTopology = D3D11_PRIMITIVE_TOPOLOGY_LINELIST;
+		ScenePass.LinePipeline[i].RasterizerState[0] = ScenePass.RasterizerState[0];
+		ScenePass.LinePipeline[i].RasterizerState[1] = ScenePass.RasterizerState[1];
 
 		if (i == 0)
 		{
@@ -949,6 +968,8 @@ void D3D11RenderDevice::CreateScenePass()
 
 		ScenePass.PointPipeline[i].PixelShader = ScenePass.PixelShader;
 		ScenePass.PointPipeline[i].PrimitiveTopology = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+		ScenePass.PointPipeline[i].RasterizerState[0] = ScenePass.RasterizerState[0];
+		ScenePass.PointPipeline[i].RasterizerState[1] = ScenePass.RasterizerState[1];
 
 		if (i == 0)
 		{
@@ -1040,10 +1061,17 @@ void D3D11RenderDevice::ReleaseScenePass()
 	ScenePass.ConstantBuffer.reset();
 	ScenePass.RasterizerState[0].reset();
 	ScenePass.RasterizerState[1].reset();
+	ScenePass.RasterizerState[2].reset();
+	ScenePass.RasterizerState[3].reset();
 	ScenePass.PixelShader.reset();
 	ScenePass.PixelShaderAlphaTest.reset();
 	ReleaseSceneSamplers();
 	for (auto& pipeline : ScenePass.Pipelines)
+	{
+		pipeline.BlendState.reset();
+		pipeline.DepthStencilState.reset();
+	}
+	for (auto& pipeline : ScenePass.TilePipelines)
 	{
 		pipeline.BlendState.reset();
 		pipeline.DepthStencilState.reset();
@@ -1111,7 +1139,7 @@ void D3D11RenderDevice::ReleaseSceneBuffers()
 	}
 }
 
-D3D11RenderDevice::ScenePipelineState* D3D11RenderDevice::GetPipeline(uint32_t PolyFlags)
+D3D11RenderDevice::ScenePipelineState* D3D11RenderDevice::GetPipeline(uint32_t PolyFlags, bool tile)
 {
 	int index;
 	if (PolyFlags & PF_Translucent)
@@ -1149,7 +1177,7 @@ D3D11RenderDevice::ScenePipelineState* D3D11RenderDevice::GetPipeline(uint32_t P
 		index = 32;
 	}
 
-	return &ScenePass.Pipelines[index];
+	return tile ? &ScenePass.TilePipelines[index] : &ScenePass.Pipelines[index];
 }
 
 void D3D11RenderDevice::RunBloomPass()
@@ -1530,7 +1558,6 @@ void D3D11RenderDevice::Lock(vec4 InFlashScale, vec4 InFlashFog, vec4 ScreenClea
 	Context->IASetInputLayout(ScenePass.InputLayout);
 	Context->VSSetShader(ScenePass.VertexShader, nullptr, 0);
 	Context->VSSetConstantBuffers(0, 1, cbs);
-	Context->RSSetState(ScenePass.RasterizerState[SceneBuffers.Multisample > 1]);
 
 	D3D11_RECT box = {};
 	box.right = CurrentSizeX;
@@ -1845,7 +1872,7 @@ void D3D11RenderDevice::DrawComplexSurface(SceneNode* Frame, SurfaceInfo& Surfac
 	if (info.fogmap != nulltex)
 		info.detailtex = info.fogmap;
 
-	SetPipeline(PolyFlags);
+	SetPipeline(PolyFlags, false);
 	SetDescriptorSet(PolyFlags, info);
 
 	DrawComplexSurfaceFaces(info);
@@ -1942,7 +1969,7 @@ void D3D11RenderDevice::DrawGouraudPolygon(SceneNode* Frame, TextureInfo& Info, 
 
 	D3D11CachedTexture* tex = Textures->GetTexture(&Info, !!(PolyFlags & PF_Masked));
 
-	SetPipeline(PolyFlags);
+	SetPipeline(PolyFlags, false);
 	SetDescriptorSet(PolyFlags, tex);
 
 	float UMult = tex->UMult;
@@ -2048,7 +2075,7 @@ void D3D11RenderDevice::DrawTile(SceneNode* Frame, TextureInfo& Info, float X, f
 	float v1 = (V + VL) * VMult;
 	bool clamp = (u0 >= 0.0f && u1 <= 1.00001f && v0 >= 0.0f && v1 <= 1.00001f);
 
-	SetPipeline(PolyFlags);
+	SetPipeline(PolyFlags, true);
 	SetDescriptorSet(PolyFlags, tex, clamp);
 
 	if (SceneBuffers.Multisample > 1)
@@ -2400,7 +2427,7 @@ void D3D11RenderDevice::ReadPixels(TextureColor* Pixels)
 
 void D3D11RenderDevice::EndFlash()
 {
-	if (FlashScale != vec4(0.5f, 0.5f, 0.5f, 0.0f) || FlashFog != vec4(0.0f, 0.0f, 0.0f, 0.0f))
+	if (!FlashIsNeutral(FlashScale, FlashFog))
 	{
 		DrawBatches();
 
@@ -2412,7 +2439,7 @@ void D3D11RenderDevice::EndFlash()
 		SceneConstants.NearClip = vec4(0.0f, 0.0f, 0.0f, 0.0f);
 		Context->UpdateSubresource(ScenePass.ConstantBuffer, 0, nullptr, &SceneConstants, 0, 0);
 
-		SetPipeline(PF_Highlighted);
+		SetPipeline(PF_Highlighted, true);
 		SetDescriptorSet(0);
 
 		auto alloc = ReserveVertices(4, 6);
@@ -2562,6 +2589,8 @@ void D3D11RenderDevice::DrawEntry(const DrawBatchEntry& entry)
 	Context->OMSetDepthStencilState(entry.Pipeline->DepthStencilState, 0);
 
 	Context->IASetPrimitiveTopology(entry.Pipeline->PrimitiveTopology);
+
+	Context->RSSetState(entry.Pipeline->RasterizerState[SceneBuffers.Multisample > 1]);
 
 	Context->DrawIndexed((UINT)icount, (UINT)entry.SceneIndexStart, 0);
 	Stats.DrawCalls++;

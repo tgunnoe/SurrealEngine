@@ -58,6 +58,8 @@ set(SURREALCOMMON_SOURCES
 	SurrealEngine/Utils/File.h
 	SurrealEngine/Utils/Logger.cpp
 	SurrealEngine/Utils/Logger.h
+	SurrealEngine/Utils/UserDirs.cpp
+	SurrealEngine/Utils/UserDirs.h
 	SurrealEngine/Utils/JsonValue.cpp
 	SurrealEngine/Utils/JsonValue.h
 	SurrealEngine/Utils/SHA1Sum.cpp
@@ -99,6 +101,8 @@ set(SURREALCOMMON_SOURCES
 	SurrealEngine/Commandlet/CompilerCommandlet.h
 	SurrealEngine/Commandlet/Debug/CollisionCommandlet.cpp
 	SurrealEngine/Commandlet/Debug/CollisionCommandlet.h
+	SurrealEngine/Commandlet/VM/TraceCommandlet.cpp
+	SurrealEngine/Commandlet/VM/TraceCommandlet.h
 	SurrealEngine/Commandlet/VM/BreakpointCommandlet.cpp
 	SurrealEngine/Commandlet/VM/BreakpointCommandlet.h
 	SurrealEngine/Commandlet/VM/CallstackCommandlet.cpp
@@ -158,10 +162,36 @@ set(SURREALCOMMON_SOURCES
 	SurrealEngine/VM/ExpressionVisitor.h
 	SurrealEngine/VM/Iterator.cpp
 	SurrealEngine/VM/Iterator.h
-	SurrealEngine/Audio/AudioSource.h
-	SurrealEngine/Audio/AudioSource.cpp
 	SurrealEngine/Audio/AudioDevice.cpp
 	SurrealEngine/Audio/AudioDevice.h
+	SurrealEngine/Audio/AudioSource.cpp
+	SurrealEngine/Audio/AudioSource.h
+	SurrealEngine/Audio/NullAudio/NullAudioDevice.cpp
+	SurrealEngine/Audio/NullAudio/NullAudioDevice.h
+	SurrealEngine/Audio/NullAudio/NullAudioSource.cpp
+	SurrealEngine/Audio/NullAudio/NullAudioSource.h
+	SurrealEngine/Audio/AudioPlayer/AudioPlayerDevice.cpp
+	SurrealEngine/Audio/AudioPlayer/AudioPlayerDevice.h
+	SurrealEngine/Audio/AudioPlayer/AudioPlayer.cpp
+	SurrealEngine/Audio/AudioPlayer/AudioPlayer.h
+	SurrealEngine/Audio/AudioPlayer/WindowsAudioPlayer.cpp
+	SurrealEngine/Audio/AudioPlayer/WindowsAudioPlayer.h
+	SurrealEngine/Audio/AudioPlayer/AlsaAudioPlayer.cpp
+	SurrealEngine/Audio/AudioPlayer/AlsaAudioPlayer.h
+	SurrealEngine/Audio/AudioPlayer/AudioMixer.cpp
+	SurrealEngine/Audio/AudioPlayer/AudioMixer.h
+	SurrealEngine/Audio/AudioPlayer/AudioMixerImpl.cpp
+	SurrealEngine/Audio/AudioPlayer/AudioMixerImpl.h
+	SurrealEngine/Audio/AudioPlayer/AudioMixerSource.cpp
+	SurrealEngine/Audio/AudioPlayer/AudioMixerSource.h
+	SurrealEngine/Audio/AudioPlayer/AudioSound.cpp
+	SurrealEngine/Audio/AudioPlayer/AudioSound.h
+	SurrealEngine/Audio/AudioPlayer/ActiveSound.h
+	SurrealEngine/Audio/OpenAL/OpenALAudioDevice.cpp
+	SurrealEngine/Audio/OpenAL/OpenALAudioDevice.h
+	SurrealEngine/Audio/OpenAL/ALSoundSource.cpp
+	SurrealEngine/Audio/OpenAL/ALSoundSource.h
+	SurrealEngine/Audio/OpenAL/RingQueue.h
 	SurrealEngine/Video/VideoPlayer.cpp
 	SurrealEngine/Video/VideoPlayer.h
 	SurrealEngine/Video/AVIFileReader.h
@@ -509,6 +539,7 @@ set(SURREALCOMMON_SOURCES
 	SurrealEngine/Packages/Engine/USurrealClient.cpp
 	SurrealEngine/Packages/Engine/USurrealClient.h
 	SurrealEngine/Packages/Engine/UViewport.h
+	SurrealEngine/Packages/Engine/Actors/AIEventManager.cpp
 	SurrealEngine/Packages/Engine/Actors/UActor.cpp
 	SurrealEngine/Packages/Engine/Actors/UActor.h
 	SurrealEngine/Packages/Engine/Actors/UActor_Animation.cpp
@@ -792,6 +823,8 @@ set(SURREALCOMMON_SOURCES
 	SurrealEngine/UI/Editor/Editor2DViewport.h
 	SurrealEngine/UI/Editor/Editor3DViewport.cpp
 	SurrealEngine/UI/Editor/Editor3DViewport.h
+	SurrealEngine/UI/Launcher/AudioSettingsPage.cpp
+	SurrealEngine/UI/Launcher/AudioSettingsPage.h
 	SurrealEngine/UI/Launcher/LauncherBanner.cpp
 	SurrealEngine/UI/Launcher/LauncherBanner.h
 	SurrealEngine/UI/Launcher/LauncherButtonbar.cpp
@@ -1157,6 +1190,9 @@ set_target_properties(SurrealEditor PROPERTIES CXX_STANDARD 20)
 add_executable(SurrealDebugger ${SURREALDEBUGGER_SOURCES})
 target_link_libraries(SurrealDebugger SurrealCommon ${SURREALCOMMON_LIBS})
 set_target_properties(SurrealDebugger PROPERTIES CXX_STANDARD 20)
+
+enable_testing()
+add_subdirectory(tests)
 
 function( create_zip_source_groups FOLDER_NAME ZIP_DIR )
 	file(GLOB ZIP_SRCS ${ZIP_DIR}/*)

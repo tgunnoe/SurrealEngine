@@ -3,6 +3,27 @@
 #include "LauncherSettings.h"
 #include "Utils/JsonValue.h"
 #include "Utils/File.h"
+#include "Utils/UserDirs.h"
+
+int ReadFrameRateLimit(const JsonValue& renderDevice)
+{
+	// A settings file written before the key existed must get the default, and a missing number reads as 0, which is off
+	const JsonValue& value = renderDevice["FrameRateLimit"];
+	return value.is_number() ? value.to_int() : FramePacer::DefaultLimit;
+}
+
+void WriteFrameRateLimit(JsonValue& renderDevice, int limit)
+{
+	renderDevice["FrameRateLimit"] = JsonValue::number(limit);
+}
+
+int FrameLimitFromFieldText(const std::string& text, int previous)
+{
+	// Zero means off, so a typo must not be read as a number. The previous value is clamped too, so that a hand-edited
+	// file that holds a value out of range is never written back as it is
+	std::optional<int> value = FramePacer::ParseDigits(text);
+	return FramePacer::ClampLimit(value ? *value : previous);
+}
 
 LauncherSettings& LauncherSettings::Get()
 {
@@ -12,7 +33,7 @@ LauncherSettings& LauncherSettings::Get()
 
 static std::string GetSettingsFilename()
 {
-	return (Directory::localAppData() / "SurrealEngine/Settings.json").string();
+	return (UserDirs::appConfigDir() / "Settings.json").string();
 }
 
 LauncherSettings::LauncherSettings()
@@ -55,11 +76,40 @@ LauncherSettings::LauncherSettings()
 
 		RenderDevice.GammaCorrectScreenshots = settings["RenderDevice"]["GammaCorrectScreenshots"].to_boolean();
 		RenderDevice.UseVSync = settings["RenderDevice"]["UseVSync"].to_boolean();
+		RenderDevice.FrameRateLimit = ReadFrameRateLimit(settings["RenderDevice"]);
 		RenderDevice.Hdr = settings["RenderDevice"]["Hdr"].to_boolean();
 		RenderDevice.HdrScale = settings["RenderDevice"]["HdrScale"].to_int();
 		RenderDevice.Bloom = settings["RenderDevice"]["Bloom"].to_boolean();
 		RenderDevice.BloomAmount = settings["RenderDevice"]["BloomAmount"].to_int();
 		RenderDevice.UseDebugLayer = settings["RenderDevice"]["UseDebugLayer"].to_boolean();
+
+		std::string audiodev = settings["AudioDevice"]["Driver"].to_string();
+
+		if (audiodev == "OpenAL")
+			AudioDevice.Type = AudioDeviceType::OpenAL;
+		else if (audiodev == "AudioPlayer")
+			AudioDevice.Type = AudioDeviceType::AudioPlayer;
+		else if (audiodev == "None")
+			AudioDevice.Type = AudioDeviceType::NullAudio;
+
+		std::string outputRate = settings["AudioDevice"]["OutputRate"].to_string();
+
+		if (outputRate == "11025Hz")
+			AudioDevice.OutputRate = AudioOutputRate::OR_11025Hz;
+		else if (outputRate == "22050Hz")
+			AudioDevice.OutputRate = AudioOutputRate::OR_22050Hz;
+		else if (outputRate == "44100Hz")
+			AudioDevice.OutputRate = AudioOutputRate::OR_44100Hz;
+		else if (outputRate == "48000Hz")
+			AudioDevice.OutputRate = AudioOutputRate::OR_48000Hz;
+
+		AudioDevice.UseFilter = settings["AudioDevice"]["UseFilter"].to_boolean();
+		AudioDevice.UseSurround = settings["AudioDevice"]["UseSurround"].to_boolean();
+		AudioDevice.UseStereo = settings["AudioDevice"]["UseStereo"].to_boolean();
+		AudioDevice.UseSpatial = settings["AudioDevice"]["UseSpatial"].to_boolean();
+		AudioDevice.UseReverb = settings["AudioDevice"]["UseReverb"].to_boolean();
+		AudioDevice.Use3DHardware = settings["AudioDevice"]["Use3DHardware"].to_boolean();
+		AudioDevice.ReverseStereo = settings["AudioDevice"]["ReverseStereo"].to_boolean();
 
 		for (const JsonValue& jsonItem : settings["Games"]["SearchList"].items())
 		{
@@ -75,6 +125,7 @@ LauncherSettings::LauncherSettings()
 void LauncherSettings::Save()
 {
 	JsonValue rendev = JsonValue::object();
+	JsonValue audiodev = JsonValue::object();
 
 	switch (RenderDevice.Type)
 	{
@@ -110,11 +161,35 @@ void LauncherSettings::Save()
 
 	rendev["GammaCorrectScreenshots"] = JsonValue::boolean(RenderDevice.GammaCorrectScreenshots);
 	rendev["UseVSync"] = JsonValue::boolean(RenderDevice.UseVSync);
+	WriteFrameRateLimit(rendev, RenderDevice.FrameRateLimit);
 	rendev["Hdr"] = JsonValue::boolean(RenderDevice.Hdr);
 	rendev["HdrScale"] = JsonValue::number(RenderDevice.HdrScale);
 	rendev["Bloom"] = JsonValue::boolean(RenderDevice.Bloom);
 	rendev["BloomAmount"] = JsonValue::number(RenderDevice.BloomAmount);
 	rendev["UseDebugLayer"] = JsonValue::boolean(RenderDevice.UseDebugLayer);
+
+	switch (AudioDevice.Type)
+	{
+		case AudioDeviceType::NullAudio: audiodev["Driver"] = JsonValue::string("None"); break;
+		case AudioDeviceType::OpenAL: audiodev["Driver"] = JsonValue::string("OpenAl"); break;
+		case AudioDeviceType::AudioPlayer: audiodev["Driver"] = JsonValue::string("AudioPlayer"); break;
+	}
+
+	switch (AudioDevice.OutputRate)
+	{
+	case AudioOutputRate::OR_11025Hz: audiodev["OutputRate"] = JsonValue::string("11025Hz"); break;
+	case AudioOutputRate::OR_22050Hz: audiodev["OutputRate"] = JsonValue::string("22050Hz"); break;
+	case AudioOutputRate::OR_44100Hz: audiodev["OutputRate"] = JsonValue::string("44100Hz"); break;
+	case AudioOutputRate::OR_48000Hz: audiodev["OutputRate"] = JsonValue::string("48000Hz"); break;
+	}
+
+	audiodev["UseFilter"] = JsonValue::boolean(AudioDevice.UseFilter);
+	audiodev["UseSurround"] = JsonValue::boolean(AudioDevice.UseSurround);
+	audiodev["UseStereo"] = JsonValue::boolean(AudioDevice.UseStereo);
+	audiodev["UseSpatial"] = JsonValue::boolean(AudioDevice.UseSpatial);
+	audiodev["UseReverb"] = JsonValue::boolean(AudioDevice.UseReverb);
+	audiodev["Use3DHardware"] = JsonValue::boolean(AudioDevice.Use3DHardware);
+	audiodev["ReverseStereo"] = JsonValue::boolean(AudioDevice.ReverseStereo);
 
 	JsonValue games = JsonValue::object();
 	games["SearchList"] = JsonValue::array(Games.SearchList);
@@ -122,6 +197,7 @@ void LauncherSettings::Save()
 
 	JsonValue settings = JsonValue::object();
 	settings["RenderDevice"] = std::move(rendev);
+	settings["AudioDevice"] = std::move(audiodev);
 	settings["Games"] = std::move(games);
 
 	const std::string filename = GetSettingsFilename();
