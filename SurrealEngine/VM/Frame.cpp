@@ -14,7 +14,7 @@
 #include "Commandlet/VM/DisassemblyCommandlet.h"
 #include <cassert>
 #include <set>
-#include <deque>
+#include <forward_list>
 
 Array<TraceFilter> Frame::TraceEntries;
 std::function<void()> Frame::RunDebugger;
@@ -926,7 +926,7 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 
 	// The structs that expressions of this statement returned and took an array member of. The
 	// member is read in place, so its owner has to live as long as the statement does.
-	std::deque<ExpressionValue> memberOwners;
+	std::forward_list<ExpressionValue> memberOwners;
 
 	try
 	{
@@ -1523,8 +1523,8 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 						// A struct that is the result of an expression owns its data, and val ends with this
 						// case. A static array member can only be indexed where it is, so the struct moves to
 						// memberOwners and the member points into it until the statement ends.
-						memberOwners.push_back(std::move(val));
-						PushValue(memberOwners.back().Member(field));
+						memberOwners.push_front(std::move(val));
+						PushValue(memberOwners.front().Member(field));
 					}
 					else
 					{
