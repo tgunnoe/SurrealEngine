@@ -617,6 +617,21 @@ static HitTarget TargetOf(UActor* actor, HitKind kind, bool isBaseOfMoving, bool
 	return target;
 }
 
+static EncroachedActor EncroachedActorOf(UActor* actor)
+{
+	EncroachedActor encroached;
+	if (UObject::TryCast<UPlayerPawn>(actor))
+		encroached.kind = EncroachedKind::PlayerPawn;
+	else if (UObject::TryCast<UPawn>(actor))
+		encroached.kind = EncroachedKind::OtherPawn;
+	else if (UObject::TryCast<UProjectile>(actor))
+		encroached.kind = EncroachedKind::Projectile;
+	encroached.collidesWorld = actor->bCollideWorld();
+	encroached.blocksPlayers = actor->bBlockPlayers();
+	encroached.blocksActors = actor->bBlockActors();
+	return encroached;
+}
+
 CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlocking)
 {
 	// Static and non-movable objects can't move
@@ -642,6 +657,13 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 		moving.blocksPlayers = bBlockPlayers();
 		moving.blocksActors = bBlockActors();
 		return moving;
+	};
+
+	auto encroachingBrush = [&]() {
+		EncroachingBrush brush;
+		brush.blocksPlayers = bBlockPlayers();
+		brush.blocksActors = bBlockActors();
+		return brush;
 	};
 
 	CollisionHit blockingHit;
@@ -703,7 +725,7 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 		Array<UActor*> encroachingActors = XLevel()->Collision.EncroachingActors(this, *Brush());
 		for (UActor* actor : encroachingActors)
 		{
-			if (HitBlocks(movingActor(), TargetOf(actor, HitKind::Actor, false, false), false))
+			if (BrushEncroaches(encroachingBrush(), EncroachedActorOf(actor)))
 			{
 				bool stopMovement = CallEvent(this, EventName::EncroachingOn, { ExpressionValue::ObjectValue(actor) }).ToBool();
 				if (stopMovement)
@@ -728,7 +750,7 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 
 		for (UActor* actor : encroachingActors)
 		{
-			if (HitBlocks(movingActor(), TargetOf(actor, HitKind::Actor, false, false), false))
+			if (BrushEncroaches(encroachingBrush(), EncroachedActorOf(actor)))
 				CallEvent(actor, EventName::EncroachedBy, { ExpressionValue::ObjectValue(this) }).ToBool();
 		}
 	}

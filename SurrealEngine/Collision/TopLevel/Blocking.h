@@ -62,3 +62,37 @@ inline bool HitBlocks(const MovingActor& moving, const HitTarget& hit, bool isOw
 	}
 	return false;
 }
+
+// What kind of actor a moving brush has run into. The rule below tells a player pawn from any
+// other pawn and from a projectile, which MovingActor and HitTarget cannot.
+enum class EncroachedKind
+{
+	PlayerPawn,
+	OtherPawn,
+	Projectile,
+	OtherActor
+};
+
+// The actor a moving brush has run into.
+struct EncroachedActor
+{
+	EncroachedKind kind = EncroachedKind::OtherActor;
+	bool collidesWorld = false;
+	bool blocksPlayers = false;
+	bool blocksActors = false;
+};
+
+// The moving brush's own flags.
+struct EncroachingBrush
+{
+	bool blocksPlayers = false;
+	bool blocksActors = false;
+};
+
+// Whether a moving brush encroaches on an actor it overlaps.
+inline bool BrushEncroaches(const EncroachingBrush& brush, const EncroachedActor& actor)
+{
+	if (actor.kind == EncroachedKind::PlayerPawn || actor.kind == EncroachedKind::Projectile)
+		return actor.blocksPlayers && brush.blocksPlayers;
+	return actor.blocksActors && brush.blocksActors;
+}
