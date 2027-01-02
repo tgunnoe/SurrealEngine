@@ -80,6 +80,7 @@ struct EncroachedActor
 	bool collidesWorld = false;
 	bool blocksPlayers = false;
 	bool blocksActors = false;
+	bool isStatic = false;
 };
 
 // The moving brush's own flags.
@@ -89,11 +90,11 @@ struct EncroachingBrush
 	bool blocksActors = false;
 };
 
-// Whether a moving brush encroaches on an actor it overlaps. The brush is world geometry to an
-// actor that collides with the world, so the brush's own flag decides, as it does for a trace:
-// bBlockPlayers for a player pawn, bBlockActors for anything else, a projectile included. The
-// actor's own block flags do not enter.
+// Whether a moving brush encroaches on an actor it overlaps. A static actor never is: it is part
+// of the level. The brush is world geometry to an actor that collides with the world, so the
+// brush's own flag decides, as it does for a trace: bBlockPlayers for a player pawn, bBlockActors
+// for anything else, a projectile included. The actor's own block flags do not enter.
 inline bool BrushEncroaches(const EncroachingBrush& brush, const EncroachedActor& actor)
 {
-	return actor.collidesWorld && (actor.kind == EncroachedKind::PlayerPawn ? brush.blocksPlayers : brush.blocksActors);
+	return !actor.isStatic && actor.collidesWorld && (actor.kind == EncroachedKind::PlayerPawn ? brush.blocksPlayers : brush.blocksActors);
 }

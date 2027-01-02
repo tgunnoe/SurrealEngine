@@ -636,6 +636,7 @@ static EncroachedActor EncroachedActorOf(UActor* actor)
 	encroached.collidesWorld = actor->bCollideWorld();
 	encroached.blocksPlayers = actor->bBlockPlayers();
 	encroached.blocksActors = actor->bBlockActors();
+	encroached.isStatic = actor->bStatic();
 	return encroached;
 }
 
