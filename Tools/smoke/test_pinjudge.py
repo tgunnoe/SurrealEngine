@@ -307,37 +307,58 @@ class RotatingMoverJudgeTests(unittest.TestCase):
         self.assertEqual(self.lock(opened=()), "VOID")
         self.assertEqual(self.lock(finished_at=3.0), "VOID")
 
-    def gun(self, call=True, destroyed=True, drop=True, inside=None, caller="Mover0", destroyed_first=False):
+    def item(self, lid_at=7.0, placed=(8.0, (-42.0, -1934.0, -3205.0)), finish=12.0, encroach=False, destroyed=False,
+             rifle_until=99.0, rise=20.0, rifle_from=7.5, player=(-42.0, -1934.0)):
         extra = []
-        if drop:
-            extra.append(trace(16.7, "PulseGun1", "DropFrom", "(1266.0, 1836.0, -1233.0)", cls="PulseGun"))
-        gone = trace(18.0, "PulseGun1", "Destroyed", "", cls="PulseGun")
-        if destroyed and destroyed_first:
-            extra.append(trace(17.5, "PulseGun1", "Destroyed", "", cls="PulseGun"))
-        if call:
-            extra.append(trace(18.0, caller, "EncroachingOn", "PulseGun1"))
-        if destroyed and not destroyed_first:
-            extra.append(gone)
+        if lid_at is not None:
+            extra.append(trace(lid_at, "Mover82", "FinishedOpening", ""))
+        if placed is not None:
+            extra.append(place(placed[0], placed[1]))
+        if finish is not None:
+            extra.append(trace(finish, "Mover81", "FinishedOpening", ""))
+        if encroach:
+            extra.append(trace(8.5, "Mover81", "EncroachingOn", "GESBioRifle1"))
+            extra.append(trace(8.5, "Mover81", "MakeGroupReturn", ""))
+        if destroyed:
+            extra.append(trace(8.5, "GESBioRifle1", "Destroyed", "", cls="GESBioRifle"))
+        pin = pinjudge.PINS["mv-enc-item-ug"]
+        lines = []
+        for t, command in pinjudge.exec_items(pin.exec):
+            if command.startswith("call LineOfSightTo "):
+                form = command.removeprefix("call LineOfSightTo ")
+                if form == "class:UPakFemaleOne":
+                    lines.append(answer(t, form, "Player0", (player[0], player[1], -3205.0)))
+                elif form == "name:GESBioRifle1":
+                    if rifle_from <= t <= rifle_until:
+                        lines.append(answer(t, form, "GESBioRifle1", (0.0, 0.0, -3200.0 + rise * (t - 7.5))))
+                else:
+                    lines.append(answer(t, form, form.removeprefix("name:"), (0.0, 0.0, 0.0)))
+        return judged_detail("mv-enc-item-ug", extra, answers=lines)
 
-        def where(t, form):
-            if form == "name:PulseGun1" and inside is not None and inside[0] <= t < inside[1]:
-                return (1264.0, 1904.0, -1240.0)
-            return (0.0, 0.0, 0.0)
-        return judged("mv-enc-inv-ut", extra, where=where)
+    def test_an_item_the_lift_carries_up_holds(self):
+        self.assertEqual(self.item()[0], "PIN-HELD")
 
-    def test_a_crushed_gun_is_encroached_and_destroyed_and_gone(self):
-        self.assertEqual(self.gun(), "PIN-HELD")
-        self.assertEqual(self.gun(call=False), "PIN-BROKEN")
-        self.assertEqual(self.gun(destroyed=False), "PIN-BROKEN")
-        self.assertEqual(self.gun(destroyed_first=True), "PIN-BROKEN")
-        self.assertEqual(self.gun(caller="Mover1"), "PIN-BROKEN")
+    def test_a_lift_that_returns_from_the_item_is_broken(self):
+        self.assertEqual(self.item(encroach=True, finish=None, rifle_until=8.5)[0], "PIN-BROKEN")
+        # It needs the rise too: the item stays put while the lift goes back.
+        self.assertEqual(self.item(encroach=True, finish=None, rise=0.0)[0], "PIN-BROKEN")
 
-    def test_a_gun_still_in_the_lifts_footprint_after_the_call_breaks_it(self):
-        self.assertEqual(self.gun(inside=(17.0, 18.0)), "PIN-HELD")
-        self.assertEqual(self.gun(inside=(18.25, 19.0)), "PIN-BROKEN")
+    def test_a_destroyed_item_is_broken_even_when_the_lift_finishes(self):
+        self.assertEqual(self.item(encroach=True, destroyed=True, rifle_until=8.5)[0], "PIN-BROKEN")
+        self.assertEqual(self.item(destroyed=True)[0], "PIN-BROKEN")
 
-    def test_a_run_that_never_drops_a_gun_is_void(self):
-        self.assertEqual(self.gun(drop=False), "VOID")
+    def test_an_item_that_stops_answering_or_barely_rises_is_broken(self):
+        self.assertEqual(self.item(rifle_until=15.0)[0], "PIN-BROKEN")
+        self.assertEqual(self.item(rise=7.0)[0], "PIN-BROKEN")
+        self.assertEqual(self.item(rise=8.0)[0], "PIN-HELD")
+
+    def test_a_scene_that_was_not_set_up_is_void(self):
+        self.assertEqual(self.item(lid_at=9.0)[0], "VOID")
+        self.assertEqual(self.item(lid_at=None)[0], "VOID")
+        self.assertEqual(self.item(rifle_from=8.5)[0], "VOID")
+        self.assertEqual(self.item(player=(-30.0, -1934.0))[0], "VOID")
+        self.assertEqual(self.item(placed=None)[0], "VOID")
+        self.assertEqual(self.item(placed=(8.0, (-42.0, -1900.0, -3205.0)))[0], "VOID")
 
 
 class ZoneJudgeTests(unittest.TestCase):

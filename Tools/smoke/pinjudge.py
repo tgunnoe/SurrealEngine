@@ -37,6 +37,8 @@ FRAME_LIMIT_ARG = "--frame-limit=0"
 PLAYER_CLASS = "UPak.UPakFemaleOne"
 # How far a probe may be from the placed point in x and y and still be the placed player.
 PLACE_AGREES_WITHIN = 64.0
+# How far the player may be from the placed point in x and y at the end of a run that keeps it on a lift.
+PLACE_LEFT_WITHIN = 8.0
 # A probe time is printed to six places and scheduled to three, so a window is read with this slack.
 PROBE_TIME_SLACK = 0.01
 HELD, BROKEN, VOID = "PIN-HELD", "PIN-BROKEN", "VOID"
@@ -192,16 +194,12 @@ PIN_LIST = [
         "Mover.EncroachingOn,Mover.MakeGroupReturn,Mover.FinishedOpening,Inventory.Destroyed",
         30, "UPakFemaleOne", "lock",
         {"opens": ("Mover2", "Mover1"), "after": 5.0, "stopped_by": "BlockAll"}),
-    Pin("mv-enc-inv-ut", "ut", "DM-Deck16][",
-        schedule(START_UT,
-                 "5:Fire;6:Summon Botpack.PulseGun;6.5:hold axis aForward 300 1.0;8.5:SwitchWeapon 5;9:Ghost;"
-                 "9.1:hold axis aLookUp -512 4;9.2:hold axis aStrafe 300 0.54;9.9:hold axis aUp -300 0.88;"
-                 "11:Walk;13:Ghost;13.3:hold axis aUp -300 0.8;14.5:Walk;15.5:hold axis aLookUp -512 1;"
-                 "16.5:Ghost;16.7:ThrowWeapon",
-                 probes([UT, "name:Mover0"], 6, 29.5, 0.25),
-                 probes([f"name:PulseGun{n}" for n in range(4)], 16.75, 29.5, 0.25)),
-        "Mover.EncroachingOn,Mover.MakeGroupReturn,Inventory.DropFrom,Inventory.Destroyed",
-        30, "TMale2", "gun", {"mover": "Mover0", "footprint": (1120.0, 1408.0, 1760.0, 2048.0), "z_max": -1180.0}),
+    Pin("mv-enc-item-ug", "unreal", "Bluff",
+        schedule("3:CauseEvent top3;8:place -42 -1934 -3205 0",
+                 probes([UG, "name:Mover81", "name:GESBioRifle1"], 7.5, 20, 0.5)),
+        "Mover.EncroachingOn,Mover.MakeGroupReturn,Mover.FinishedOpening,Inventory.Destroyed",
+        23, "UPakFemaleOne", "item",
+        {"lid": "Mover82", "lift": "Mover81", "item": "GESBioRifle1", "at": (-42.0, -1934.0), "rise": 100.0}),
     pit("zn-w1", "1186.8 -454.5 629.9", "WarpZoneInfo2", "WarpZoneInfo3", (786.8, -446.5)),
     pit("zn-w2", "-577.6 -441.0 630.55", "WarpZoneInfo4", "WarpZoneInfo5", (-177.6, -449.0)),
     nucleus("zn-ctf1", ("28.0", "3516.0"), {"kind": "stands"}),
@@ -404,28 +402,41 @@ def judge_lock(pin, run, name):
     return (HELD if ok else BROKEN), [f"EncroachingOn a {p['stopped_by']} by {first} {len(stopped)}, finished opening {opened}"]
 
 
-def judge_gun(pin, run, name):
-    """A gun thrown under a descending lift is encroached, destroyed, and not left inside the lift.
+def judge_item(pin, run, name):
+    """A lift that carries a placed item keeps it: it finishes opening without touching the item.
 
-    The gun is the object of the first `DropFrom`. Held when the mover encroaches it, a `Destroyed`
-    of the gun follows, and no probe of the gun after that call finds it inside the mover's rest
-    footprint.
+    Void when the run did not set the scene up: no `place:` line, or one away from the recipe's
+    point; the lid (`lid`) not yet open at the placement; the item not answering before it; or the
+    player's last answer more than 8 units from the point in x or y (it left the lift). Held when
+    the lift finishes opening once after the placement, never encroaches on the item, the item is
+    never destroyed, answers to the last probe and ends at least `rise` units above its first
+    answer. Broken otherwise.
     """
     p = pin.params
-    drop = next((e for e in run.traces if e.func == "DropFrom"), None)
-    if drop is None:
-        return VOID, ["no DropFrom trace line: no gun was thrown"]
-    gun = drop.obj
-    call = next((i for i, e in enumerate(run.traces)
-                 if e.func == "EncroachingOn" and e.obj == p["mover"] and e.args == gun), None)
-    destroyed = call is not None and any(e.func == "Destroyed" and e.obj == gun for e in run.traces[call:])
-    x0, x1, y0, y1 = p["footprint"]
-    inside = [] if call is None else [
-        a for a in run.answers if a.form == f"name:{gun}" and a.name == gun and a.t > run.traces[call].t
-        and x0 <= a.at[0] <= x1 and y0 <= a.at[1] <= y1 and a.at[2] <= p["z_max"]]
-    ok = call is not None and destroyed and not inside
-    return (HELD if ok else BROKEN), [f"{gun}: EncroachingOn by {p['mover']} {call is not None}, Destroyed after it "
-                                      f"{destroyed}, probes inside the footprint after it {len(inside)}"]
+    at_x, at_y = p["at"]
+    if not run.places:
+        return VOID, ["no place: line"]
+    placed, (x, y, _) = run.places[0]
+    lid = next((e.t for e in run.traces if e.func == "FinishedOpening" and e.obj == p["lid"]), None)
+    item = [a for a in run.answers if a.form == f"name:{p['item']}"]
+    me = [a for a in run.answers if a.form == f"class:{pin.player_class}"]
+    if abs(x - at_x) > 1 or abs(y - at_y) > 1:
+        return VOID, [f"placed at ({x:.1f}, {y:.1f}), not at ({at_x:g}, {at_y:g})"]
+    if lid is None or lid > placed:
+        return VOID, [f"{p['lid']} has not finished opening by the placement at {placed:.2f} s"]
+    if not item or item[0].t > placed:
+        return VOID, [f"{p['item']} does not answer before the placement"]
+    if not me or abs(me[-1].at[0] - at_x) > PLACE_LEFT_WITHIN or abs(me[-1].at[1] - at_y) > PLACE_LEFT_WITHIN:
+        return VOID, ["the player's last answer is off the lift"]
+    encroached = sum(1 for e in run.traces if e.func == "EncroachingOn" and e.obj == p["lift"] and e.args == p["item"])
+    destroyed = sum(1 for e in run.traces if e.func == "Destroyed" and e.obj == p["item"])
+    finished = sum(1 for e in run.traces if e.func == "FinishedOpening" and e.obj == p["lift"] and e.t > placed)
+    last = max(a.t for a in run.answers)
+    answers_to_end = item[-1].t >= last - PROBE_TIME_SLACK * 10
+    rose = item[-1].at[2] - item[0].at[2]
+    ok = finished == 1 and encroached == 0 and destroyed == 0 and answers_to_end and rose >= p["rise"]
+    return (HELD if ok else BROKEN), [f"{p['lift']} finished opening {finished}, EncroachingOn({p['item']}) {encroached}, "
+                                      f"Destroyed {destroyed}, answers to the end {answers_to_end}, rose {rose:.1f}"]
 
 
 def judge_lift(pin, run, name):
@@ -497,7 +508,7 @@ SLAB_TOP, FALL_SETTLES_AT = 384.0, 100.0
 
 JUDGES = {"projectile": judge_projectile, "slide": judge_slide, "crush": judge_crush, "lift": judge_lift,
           "doors": judge_doors, "warp": judge_warp, "nucleus": judge_nucleus, "door": judge_door,
-          "lock": judge_lock, "gun": judge_gun}
+          "lock": judge_lock, "item": judge_item}
 
 
 def judge(pin, smoke_text, engine_text):
