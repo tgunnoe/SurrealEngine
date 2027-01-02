@@ -62,3 +62,50 @@ inline bool HitBlocks(const MovingActor& moving, const HitTarget& hit, bool isOw
 	}
 	return false;
 }
+
+// What kind of actor a moving brush has run into. The rule below tells a player pawn from any
+// other pawn and from a projectile, which MovingActor and HitTarget cannot.
+enum class EncroachedKind
+{
+	PlayerPawn,
+	OtherPawn,
+	Projectile,
+	OtherActor
+};
+
+// The actor a moving brush has run into.
+struct EncroachedActor
+{
+	EncroachedKind kind = EncroachedKind::OtherActor;
+	bool collidesWorld = false;
+	bool blocksPlayers = false;
+	bool blocksActors = false;
+	bool isStatic = false;
+};
+
+// The moving brush's own flags.
+struct EncroachingBrush
+{
+	bool blocksPlayers = false;
+	bool blocksActors = false;
+};
+
+// Whether a moving brush encroaches on an actor it overlaps. All of these have to hold:
+// - the actor is not static, since a static actor is part of the level;
+// - the actor collides with the world;
+// - the brush's own flag stops the actor's kind: bBlockPlayers for a player pawn, bBlockActors for
+//   anything else, a projectile included, as a trace against the brush reads it;
+// - the actor's own flag blocks: bBlockPlayers for a player pawn or a projectile, bBlockActors
+//   for anything else. A trace against the brush does not ask this; the encroach check does, so
+//   that a mover passes by what blocks nothing (an item on a lift, a pickup in a wall's way).
+//
+// How the original game decides this is not known. This rule is chosen because the stock maps
+// need it: a lift that carries a placed item, a wall that opens past a pickup, a lock that turns
+// past static blockers. Against the rule before this branch it only removes cases, and only for
+// a mover that slides.
+inline bool BrushEncroaches(const EncroachingBrush& brush, const EncroachedActor& actor)
+{
+	bool brushStops = actor.kind == EncroachedKind::PlayerPawn ? brush.blocksPlayers : brush.blocksActors;
+	bool actorBlocks = (actor.kind == EncroachedKind::PlayerPawn || actor.kind == EncroachedKind::Projectile) ? actor.blocksPlayers : actor.blocksActors;
+	return !actor.isStatic && actor.collidesWorld && brushStops && actorBlocks;
+}

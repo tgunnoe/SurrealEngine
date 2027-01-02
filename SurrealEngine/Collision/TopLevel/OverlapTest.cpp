@@ -180,12 +180,8 @@ Array<UActor*> OverlapTester::CollidingActors(const vec3& origin, float height, 
 	return uniqueHits;
 }
 
-Array<UActor*> OverlapTester::EncroachingActors(UActor* actor)
+Array<UActor*> OverlapTester::EncroachingActors(UActor* actor, UModel& brush)
 {
-	UModel* brush = actor->Brush();
-	if (!brush)
-		return CollidingActors(actor->Location(), actor->CollisionHeight(), actor->CollisionRadius());
-
 	vec3 origin = actor->Location();
 
 	mat4 rotateObjToWorld = Coords::Rotation(actor->Rotation()).ToMatrix();
@@ -198,7 +194,7 @@ Array<UActor*> OverlapTester::EncroachingActors(UActor* actor)
 		mainScale = mover->MainScale().Scale;
 	}
 
-	EncroachCellRange cells = EncroachWindow({ brush->BoundingBox, origin, rotateObjToWorld, mainScale, prePivot });
+	EncroachCellRange cells = EncroachWindow({ brush.BoundingBox, origin, rotateObjToWorld, mainScale, prePivot });
 	if (!(cells.end.x - cells.start.x < 100 && cells.end.y - cells.start.y < 100 && cells.end.z - cells.start.z < 100))
 		return {};
 
@@ -227,7 +223,7 @@ Array<UActor*> OverlapTester::EncroachingActors(UActor* actor)
 		testExtents /= mainScale;
 
 		OverlapAABBModel test;
-		return !test.TestOverlap(actor, brush, localOrigin, testExtents, false).empty();
+		return !test.TestOverlap(actor, &brush, localOrigin, testExtents, false).empty();
 	};
 
 	Array<UActor*> hits;

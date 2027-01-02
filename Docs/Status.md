@@ -24,8 +24,7 @@ At the time of this writing, SurrealEngine can **detect** the following UE1 game
 
 ## General Engine bugs (affects all games)
 * Movers:
-  - Projectiles and other actors can pass through the part of a rotating mover that has swung outside the cells it was registered in, because a mover's collision registration isn't refreshed while it rotates
-  - A mover's rotation isn't checked for encroachment, so a swinging door doesn't crush anything or return to its previous position when it swings into something.
+  - When the script stops a mover's rotation (a swinging door that meets a player), the door springs back to its pose before the step, with everything riding it; whether the original game does this, or leaves the door part-open, has not been compared.
 * A mirror frame is now drawn from the viewer reflected through the mirror planes on its path, and a mirror surface seen from behind is skipped, but no mirror seen inside another mirror has been observed yet, at an oblique angle or parallel (as on the stairs of Deus Ex's training map), so how it looks there is unchecked.
 * Portals:
   - In the three cases run none is pushed along the jump: a pawn walked through DmRadikus's warp doorway keeps its heading and coasts as far as its entry speed predicts, a plasma sphere shot into DM-Fractal's pit goes on straight down, and a pawn walked onto DM-HyperBlast's teleporter leaves on the heading the teleporter gives it.

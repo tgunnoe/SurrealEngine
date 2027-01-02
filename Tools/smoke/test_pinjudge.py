@@ -101,7 +101,7 @@ class ReadmeTests(unittest.TestCase):
     def test_every_pin_row_matches_the_readme(self):
         rows = readme_rows()
         self.assertEqual(sorted(rows), sorted(pinjudge.PINS))
-        self.assertEqual(len(pinjudge.PINS), 12)
+        self.assertEqual(len(pinjudge.PINS), 16)
         for pin_id, pin in pinjudge.PINS.items():
             path, cells = rows[pin_id]
             with self.subTest(pin=pin_id):
@@ -243,6 +243,122 @@ class MoverJudgeTests(unittest.TestCase):
                                       (1000, 1003, "PIN-BROKEN")]:
             with self.subTest(crushed=crushed, by=by):
                 self.assertEqual(judged("mv-enc-dx", doors(crushed, by)), expected)
+
+
+class RotatingMoverJudgeTests(unittest.TestCase):
+    """The pins that the mover's turn and the gate's rule added: a swinging crush, a door's registration, a dropped gun."""
+
+    def swing(self, calls, killed=True, mover="Mover25", name="Player0"):
+        extra = [trace(7.0 + 0.1 * i, mover, "EncroachingOn", name) for i in range(calls)]
+        if killed:
+            extra.append(trace(8.0, name, "KilledBy", name, "Pawn"))
+        return judged("mv-rot-ug", extra)
+
+    def test_a_swinging_crush_wants_the_named_mover_to_encroach_and_kill(self):
+        self.assertEqual(self.swing(1), "PIN-HELD")
+        self.assertEqual(self.swing(0), "PIN-BROKEN")
+        self.assertEqual(self.swing(1, killed=False), "PIN-BROKEN")
+
+    def test_a_swinging_crush_counts_only_the_named_mover(self):
+        self.assertEqual(self.swing(1, mover="Mover44"), "PIN-BROKEN")
+        self.assertEqual(self.swing(2), "PIN-HELD")
+
+    def door(self, bump_at=9.0, places=(4.0, 8.0), x=1000.0, door="DeusExMover24", who="Player0", bump_of=None):
+        extra = [place(t, (1000.0, 40.0, -16.0)) for t in places]
+        if bump_at is not None:
+            extra.append(trace(bump_at, bump_of or door, "Bump", who))
+        return judged("mv-rot-reg", extra, where=lambda t, form: (x, 40.0, -16.0))
+
+    def test_a_door_that_bumps_the_walker_after_the_second_place_holds(self):
+        self.assertEqual(self.door(), "PIN-HELD")
+        self.assertEqual(self.door(bump_at=None), "PIN-BROKEN")
+        self.assertEqual(self.door(bump_at=7.9), "PIN-BROKEN")
+        self.assertEqual(self.door(bump_at=8.0), "PIN-HELD")
+
+    def test_a_door_is_broken_by_a_walker_past_its_open_leaf(self):
+        self.assertEqual(self.door(x=968.0), "PIN-HELD")
+        self.assertEqual(self.door(x=967.9), "PIN-BROKEN")
+
+    def test_only_the_doors_bump_of_the_player_counts(self):
+        self.assertEqual(self.door(bump_of="DeusExMover10"), "PIN-BROKEN")
+        self.assertEqual(self.door(who="Other0"), "PIN-BROKEN")
+
+    def test_a_door_run_without_its_second_place_is_void(self):
+        self.assertEqual(self.door(places=(4.0,)), "VOID")
+
+    def lock(self, opened=("Mover2", "Mover1"), blocked=0, finished_at=7.0, blocker="BlockAll32"):
+        extra = [trace(finished_at + i, m, "FinishedOpening", "") for i, m in enumerate(opened)]
+        extra += [trace(5.3 + 0.1 * i, "Mover2", "EncroachingOn", blocker) for i in range(blocked)]
+        return judged("mv-enc-static-ug", extra)
+
+    def test_a_lock_holds_when_both_doors_open_and_the_first_is_never_stopped(self):
+        self.assertEqual(self.lock(), "PIN-HELD")
+
+    def test_a_lock_is_broken_by_a_blocker_or_by_a_door_that_stays_shut(self):
+        self.assertEqual(self.lock(opened=(), blocked=1), "PIN-BROKEN")
+        self.assertEqual(self.lock(blocked=1), "PIN-BROKEN")
+        self.assertEqual(self.lock(opened=("Mover1",)), "PIN-BROKEN")
+        self.assertEqual(self.lock(opened=("Mover2",)), "PIN-BROKEN")
+
+    def test_only_a_blocker_stops_the_lock(self):
+        self.assertEqual(self.lock(blocked=1, blocker="Pawn0"), "PIN-HELD")
+
+    def test_a_lock_that_never_moved_is_void(self):
+        self.assertEqual(self.lock(opened=()), "VOID")
+        self.assertEqual(self.lock(finished_at=3.0), "VOID")
+
+    def item(self, lid_at=7.0, placed=(8.0, (-42.0, -1934.0, -3205.0)), finish=12.0, encroach=False, destroyed=False,
+             rifle_until=99.0, rise=20.0, rifle_from=7.5, player=(-42.0, -1934.0)):
+        extra = []
+        if lid_at is not None:
+            extra.append(trace(lid_at, "Mover82", "FinishedOpening", ""))
+        if placed is not None:
+            extra.append(place(placed[0], placed[1]))
+        if finish is not None:
+            extra.append(trace(finish, "Mover81", "FinishedOpening", ""))
+        if encroach:
+            extra.append(trace(8.5, "Mover81", "EncroachingOn", "GESBioRifle1"))
+            extra.append(trace(8.5, "Mover81", "MakeGroupReturn", ""))
+        if destroyed:
+            extra.append(trace(8.5, "GESBioRifle1", "Destroyed", "", cls="GESBioRifle"))
+        pin = pinjudge.PINS["mv-enc-item-ug"]
+        lines = []
+        for t, command in pinjudge.exec_items(pin.exec):
+            if command.startswith("call LineOfSightTo "):
+                form = command.removeprefix("call LineOfSightTo ")
+                if form == "class:UPakFemaleOne":
+                    lines.append(answer(t, form, "Player0", (player[0], player[1], -3205.0)))
+                elif form == "name:GESBioRifle1":
+                    if rifle_from <= t <= rifle_until:
+                        lines.append(answer(t, form, "GESBioRifle1", (0.0, 0.0, -3200.0 + rise * (t - 7.5))))
+                else:
+                    lines.append(answer(t, form, form.removeprefix("name:"), (0.0, 0.0, 0.0)))
+        return judged_detail("mv-enc-item-ug", extra, answers=lines)
+
+    def test_an_item_the_lift_carries_up_holds(self):
+        self.assertEqual(self.item()[0], "PIN-HELD")
+
+    def test_a_lift_that_returns_from_the_item_is_broken(self):
+        self.assertEqual(self.item(encroach=True, finish=None, rifle_until=8.5)[0], "PIN-BROKEN")
+        # It needs the rise too: the item stays put while the lift goes back.
+        self.assertEqual(self.item(encroach=True, finish=None, rise=0.0)[0], "PIN-BROKEN")
+
+    def test_a_destroyed_item_is_broken_even_when_the_lift_finishes(self):
+        self.assertEqual(self.item(encroach=True, destroyed=True, rifle_until=8.5)[0], "PIN-BROKEN")
+        self.assertEqual(self.item(destroyed=True)[0], "PIN-BROKEN")
+
+    def test_an_item_that_stops_answering_or_barely_rises_is_broken(self):
+        self.assertEqual(self.item(rifle_until=15.0)[0], "PIN-BROKEN")
+        self.assertEqual(self.item(rise=7.0)[0], "PIN-BROKEN")
+        self.assertEqual(self.item(rise=8.0)[0], "PIN-HELD")
+
+    def test_a_scene_that_was_not_set_up_is_void(self):
+        self.assertEqual(self.item(lid_at=9.0)[0], "VOID")
+        self.assertEqual(self.item(lid_at=None)[0], "VOID")
+        self.assertEqual(self.item(rifle_from=8.5)[0], "VOID")
+        self.assertEqual(self.item(player=(-30.0, -1934.0))[0], "VOID")
+        self.assertEqual(self.item(placed=None)[0], "VOID")
+        self.assertEqual(self.item(placed=(8.0, (-42.0, -1900.0, -3205.0)))[0], "VOID")
 
 
 class ZoneJudgeTests(unittest.TestCase):

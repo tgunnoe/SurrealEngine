@@ -7,6 +7,7 @@
 class ULevel;
 class ULevelInfo;
 class UActor;
+class UModel;
 class CollisionHitList;
 class CollisionHit;
 
@@ -37,7 +38,7 @@ public:
 
 	Array<UActor*> CollidingActors(const vec3& origin, float radius);
 	Array<UActor*> CollidingActors(const vec3& origin, float height, float radius);
-	Array<UActor*> EncroachingActors(UActor* actor);
+	Array<UActor*> EncroachingActors(UActor* actor, UModel& brush);
 
 	void SetLevel(ULevelInfo* levelInfo, ULevel* level);
 	void AddToCollision(UActor* actor);

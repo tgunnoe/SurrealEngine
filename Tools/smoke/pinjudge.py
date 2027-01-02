@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The twelve mover and zone pins: their recipes, and the judges that read a run against them.
+"""The sixteen mover and zone pins: their recipes, and the judges that read a run against them.
 
 A pin is a run whose outcome was recorded once (a count of script calls, a distance, a height)
 and is read again later to see whether a change moved it. The table below holds each pin's
@@ -37,6 +37,8 @@ FRAME_LIMIT_ARG = "--frame-limit=0"
 PLAYER_CLASS = "UPak.UPakFemaleOne"
 # How far a probe may be from the placed point in x and y and still be the placed player.
 PLACE_AGREES_WITHIN = 64.0
+# How far the player may be from the placed point in x and y at the end of a run that keeps it on a lift.
+PLACE_LEFT_WITHIN = 8.0
 # A probe time is printed to six places and scheduled to three, so a window is read with this slack.
 PROBE_TIME_SLACK = 0.01
 HELD, BROKEN, VOID = "PIN-HELD", "PIN-BROKEN", "VOID"
@@ -177,6 +179,27 @@ PIN_LIST = [
         "Mover.Trigger,Mover.EncroachingOn,Mover.MakeGroupReturn,Mover.MakeGroupStop,Pawn.EncroachedBy,"
         "Pawn.TakeDamage,Pawn.KilledBy,Pawn.gibbedBy,DeusExMover.Frob,DeusExMover.Trigger",
         30, "JCDentonMale", "doors", {"low": 974, "high": 1460, "apart": 2}),
+    Pin("mv-rot-ug", "unreal", "Vortex2",
+        schedule("4:Fly;4.5:place -2496 310 -202 0;6:CauseEvent litefall3", probes([UG], 4.75, 13, 0.25)),
+        "Mover.EncroachingOn,Mover.InterpolateEnd,Pawn.TakeDamage,Pawn.KilledBy",
+        15, "UPakFemaleOne", "crush", {"mover": "Mover25"}),
+    Pin("mv-rot-reg", "deusex", "01_NYC_UNATCOHQ",
+        schedule("4:place 1000 80 -16 270;5:call FrobTarget.Frob self none;8:place 1010 40 -16 180;"
+                 "8.5:hold axis aForward 300 1.5",
+                 probes([DX], 4.25, 11, 0.25)),
+        "Mover.Bump,DeusExMover.Frob,Mover.InterpolateEnd", 13, "JCDentonMale", "door",
+        {"door": "DeusExMover24", "x_below": 968.0, "y_between": (20.0, 60.0)}),
+    Pin("mv-enc-static-ug", "unreal", "SpireVillage",
+        schedule("5:CauseEvent Lock", probes([UG, "name:Mover1", "name:Mover2"], 4, 28, 1)),
+        "Mover.EncroachingOn,Mover.MakeGroupReturn,Mover.FinishedOpening,Inventory.Destroyed",
+        30, "UPakFemaleOne", "lock",
+        {"opens": ("Mover2", "Mover1"), "after": 5.0, "stopped_by": "BlockAll"}),
+    Pin("mv-enc-item-ug", "unreal", "Bluff",
+        schedule("3:CauseEvent top3;8:place -42 -1934 -3205 0",
+                 probes([UG, "name:Mover81", "name:GESBioRifle1"], 7.5, 20, 0.5)),
+        "Mover.EncroachingOn,Mover.MakeGroupReturn,Mover.FinishedOpening,Inventory.Destroyed",
+        23, "UPakFemaleOne", "item",
+        {"lid": "Mover82", "lift": "Mover81", "item": "GESBioRifle1", "at": (-42.0, -1934.0), "rise": 100.0}),
     pit("zn-w1", "1186.8 -454.5 629.9", "WarpZoneInfo2", "WarpZoneInfo3", (786.8, -446.5)),
     pit("zn-w2", "-577.6 -441.0 630.55", "WarpZoneInfo4", "WarpZoneInfo5", (-177.6, -449.0)),
     nucleus("zn-ctf1", ("28.0", "3516.0"), {"kind": "stands"}),
@@ -330,10 +353,90 @@ def judge_slide_from_contact(pin, run, name):
 
 
 def judge_crush(pin, run, name):
-    hits = [i for i, e in enumerate(run.traces) if e.func == "EncroachingOn" and e.args == name]
+    """A crush is one `EncroachingOn` of the player and a `KilledBy` after it, or with a `mover`
+    param, any number of them by that mover (a door that swings on the player meets it each step)."""
+    mover = pin.params.get("mover")
+    hits = [i for i, e in enumerate(run.traces)
+            if e.func == "EncroachingOn" and e.args == name and (mover is None or e.obj == mover)]
     killed = any(e.func == "KilledBy" and e.args == name for e in run.traces[hits[0]:]) if hits else False
-    ok = len(hits) == 1 and killed
-    return (HELD if ok else BROKEN), [f"EncroachingOn({name}) {len(hits)} followed by KilledBy {killed}"]
+    ok = (len(hits) >= 1 if mover else len(hits) == 1) and killed
+    by = "" if mover is None else f" by {mover}"
+    return (HELD if ok else BROKEN), [f"EncroachingOn({name}){by} {len(hits)} followed by KilledBy {killed}"]
+
+
+def judge_door(pin, run, name):
+    """A door that was frobbed open and turned while the player stood clear stops the walker.
+
+    Held when the door bumps the player at or after the second placement (the walk's start) and no
+    probe after it finds the player past the open leaf's face, inside the walk's lane.
+    """
+    p = pin.params
+    if len(run.places) < 2:
+        return VOID, [f"{len(run.places)} place: lines (two expected)"]
+    walk = run.places[1][0]
+    bumps = [e for e in run.traces if e.func == "Bump" and e.obj == p["door"] and e.args == name and e.t >= walk]
+    low, high = p["y_between"]
+    past = [a for a in run.answers
+            if a.form == f"class:{pin.player_class}" and a.t > walk and a.at[0] < p["x_below"] and low <= a.at[1] <= high]
+    ok = bool(bumps) and not past
+    return (HELD if ok else BROKEN), [f"Bump({name}) by {p['door']} from {walk:g} s {len(bumps)}, "
+                                      f"probes past the leaf {len(past)}"]
+
+
+def judge_lock(pin, run, name):
+    """A lock's doors open past the invisible static blockers that sit in their way.
+
+    Held when every mover in `opens` finishes opening after `after` and the first of them never
+    encroaches on an actor whose name starts with `stopped_by`. Void when none finishes and none
+    was stopped: the lock never moved. Otherwise broken. `after` is a level time, read against the
+    movers' own trace lines only.
+    """
+    p = pin.params
+    first = p["opens"][0]
+    stopped = [e for e in run.traces if e.func == "EncroachingOn" and e.obj == first and e.args.startswith(p["stopped_by"])]
+    opened = [m for m in p["opens"]
+              if any(e.func == "FinishedOpening" and e.obj == m and e.t > p["after"] for e in run.traces)]
+    if not stopped and not opened:
+        return VOID, ["the lock never moved"]
+    ok = not stopped and len(opened) == len(p["opens"])
+    return (HELD if ok else BROKEN), [f"EncroachingOn a {p['stopped_by']} by {first} {len(stopped)}, finished opening {opened}"]
+
+
+def judge_item(pin, run, name):
+    """A lift that carries a placed item keeps it: it finishes opening without touching the item.
+
+    Void when the run did not set the scene up: no `place:` line, or one away from the recipe's
+    point; the lid (`lid`) not yet open at the placement; the item not answering before it; or the
+    player's last answer more than 8 units from the point in x or y (it left the lift). Held when
+    the lift finishes opening once after the placement, never encroaches on the item, the item is
+    never destroyed, answers to the last probe and ends at least `rise` units above its first
+    answer. Broken otherwise.
+    """
+    p = pin.params
+    at_x, at_y = p["at"]
+    if not run.places:
+        return VOID, ["no place: line"]
+    placed, (x, y, _) = run.places[0]
+    lid = next((e.t for e in run.traces if e.func == "FinishedOpening" and e.obj == p["lid"]), None)
+    item = [a for a in run.answers if a.form == f"name:{p['item']}"]
+    me = [a for a in run.answers if a.form == f"class:{pin.player_class}"]
+    if abs(x - at_x) > 1 or abs(y - at_y) > 1:
+        return VOID, [f"placed at ({x:.1f}, {y:.1f}), not at ({at_x:g}, {at_y:g})"]
+    if lid is None or lid > placed:
+        return VOID, [f"{p['lid']} has not finished opening by the placement at {placed:.2f} s"]
+    if not item or item[0].t > placed:
+        return VOID, [f"{p['item']} does not answer before the placement"]
+    if not me or abs(me[-1].at[0] - at_x) > PLACE_LEFT_WITHIN or abs(me[-1].at[1] - at_y) > PLACE_LEFT_WITHIN:
+        return VOID, ["the player's last answer is off the lift"]
+    encroached = sum(1 for e in run.traces if e.func == "EncroachingOn" and e.obj == p["lift"] and e.args == p["item"])
+    destroyed = sum(1 for e in run.traces if e.func == "Destroyed" and e.obj == p["item"])
+    finished = sum(1 for e in run.traces if e.func == "FinishedOpening" and e.obj == p["lift"] and e.t > placed)
+    last = max(a.t for a in run.answers)
+    answers_to_end = item[-1].t >= last - PROBE_TIME_SLACK * 10
+    rose = item[-1].at[2] - item[0].at[2]
+    ok = finished == 1 and encroached == 0 and destroyed == 0 and answers_to_end and rose >= p["rise"]
+    return (HELD if ok else BROKEN), [f"{p['lift']} finished opening {finished}, EncroachingOn({p['item']}) {encroached}, "
+                                      f"Destroyed {destroyed}, answers to the end {answers_to_end}, rose {rose:.1f}"]
 
 
 def judge_lift(pin, run, name):
@@ -404,7 +507,8 @@ STAND_Z, STAND_WITHIN, STAND_BY = 424.0, 2.0, 1.5
 SLAB_TOP, FALL_SETTLES_AT = 384.0, 100.0
 
 JUDGES = {"projectile": judge_projectile, "slide": judge_slide, "crush": judge_crush, "lift": judge_lift,
-          "doors": judge_doors, "warp": judge_warp, "nucleus": judge_nucleus}
+          "doors": judge_doors, "warp": judge_warp, "nucleus": judge_nucleus, "door": judge_door,
+          "lock": judge_lock, "item": judge_item}
 
 
 def judge(pin, smoke_text, engine_text):
