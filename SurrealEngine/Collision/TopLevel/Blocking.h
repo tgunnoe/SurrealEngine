@@ -90,11 +90,22 @@ struct EncroachingBrush
 	bool blocksActors = false;
 };
 
-// Whether a moving brush encroaches on an actor it overlaps. A static actor never is: it is part
-// of the level. The brush is world geometry to an actor that collides with the world, so the
-// brush's own flag decides, as it does for a trace: bBlockPlayers for a player pawn, bBlockActors
-// for anything else, a projectile included. The actor's own block flags do not enter.
+// Whether a moving brush encroaches on an actor it overlaps. All of these have to hold:
+// - the actor is not static, since a static actor is part of the level;
+// - the actor collides with the world;
+// - the brush's own flag stops the actor's kind: bBlockPlayers for a player pawn, bBlockActors for
+//   anything else, a projectile included, as a trace against the brush reads it;
+// - the actor's own flag blocks: bBlockPlayers for a player pawn or a projectile, bBlockActors
+//   for anything else. A trace against the brush does not ask this; the encroach check does, so
+//   that a mover passes by what blocks nothing (an item on a lift, a pickup in a wall's way).
+//
+// How the original game decides this is not known. This rule is chosen because the stock maps
+// need it: a lift that carries a placed item, a wall that opens past a pickup, a lock that turns
+// past static blockers. Against the rule before this branch it only removes cases, and only for
+// a mover that slides.
 inline bool BrushEncroaches(const EncroachingBrush& brush, const EncroachedActor& actor)
 {
-	return !actor.isStatic && actor.collidesWorld && (actor.kind == EncroachedKind::PlayerPawn ? brush.blocksPlayers : brush.blocksActors);
+	bool brushStops = actor.kind == EncroachedKind::PlayerPawn ? brush.blocksPlayers : brush.blocksActors;
+	bool actorBlocks = (actor.kind == EncroachedKind::PlayerPawn || actor.kind == EncroachedKind::Projectile) ? actor.blocksPlayers : actor.blocksActors;
+	return !actor.isStatic && actor.collidesWorld && brushStops && actorBlocks;
 }

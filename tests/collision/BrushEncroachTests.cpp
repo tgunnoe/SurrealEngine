@@ -2,10 +2,13 @@
 #include "TestRunner.h"
 #include "Collision/TopLevel/Blocking.h"
 
-// A moving brush encroaches on an actor it overlaps when the actor is not static and collides
-// with the world, and the brush's own bBlockPlayers decides for a player pawn while its
-// bBlockActors decides for everything else, a projectile included. The actor's own block flags
-// do not enter.
+// A moving brush encroaches on an actor it overlaps when the actor is not static, collides with
+// the world, is stopped by the brush's own flag (bBlockPlayers for a player pawn, bBlockActors
+// for anything else, a projectile included, as a trace against the brush reads it) and blocks
+// by its own flag (bBlockPlayers for a player pawn or a projectile, bBlockActors otherwise).
+// The last clause is what a trace against the brush does not ask: the encroach check passes by
+// what blocks nothing. How the original game decides is not known; the rule is chosen because
+// the stock maps need it.
 
 TEST(BrushEncroachesByTheMovingBrushRule)
 {
@@ -31,7 +34,9 @@ TEST(BrushEncroachesByTheMovingBrushRule)
 				brush.blocksPlayers = (brushFlags & 1) != 0;
 				brush.blocksActors = (brushFlags & 2) != 0;
 
-				bool expected = !actor.isStatic && actor.collidesWorld && (kind == EncroachedKind::PlayerPawn ? brush.blocksPlayers : brush.blocksActors);
+				bool brushSide = kind == EncroachedKind::PlayerPawn ? brush.blocksPlayers : brush.blocksActors;
+				bool actorSide = (kind == EncroachedKind::PlayerPawn || kind == EncroachedKind::Projectile) ? actor.blocksPlayers : actor.blocksActors;
+				bool expected = !actor.isStatic && actor.collidesWorld && brushSide && actorSide;
 
 				cases++;
 				if (BrushEncroaches(brush, actor) != expected)
