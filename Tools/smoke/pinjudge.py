@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The fifteen mover and zone pins: their recipes, and the judges that read a run against them.
+"""The sixteen mover and zone pins: their recipes, and the judges that read a run against them.
 
 A pin is a run whose outcome was recorded once (a count of script calls, a distance, a height)
 and is read again later to see whether a change moved it. The table below holds each pin's
@@ -187,6 +187,11 @@ PIN_LIST = [
                  probes([DX], 4.25, 11, 0.25)),
         "Mover.Bump,DeusExMover.Frob,Mover.InterpolateEnd", 13, "JCDentonMale", "door",
         {"door": "DeusExMover24", "x_below": 968.0, "y_between": (20.0, 60.0)}),
+    Pin("mv-enc-static-ug", "unreal", "SpireVillage",
+        schedule("5:CauseEvent Lock", probes([UG, "name:Mover1", "name:Mover2"], 4, 28, 1)),
+        "Mover.EncroachingOn,Mover.MakeGroupReturn,Mover.FinishedOpening,Inventory.Destroyed",
+        30, "UPakFemaleOne", "lock",
+        {"opens": ("Mover2", "Mover1"), "after": 5.0, "stopped_by": "BlockAll"}),
     Pin("mv-enc-inv-ut", "ut", "DM-Deck16][",
         schedule(START_UT,
                  "5:Fire;6:Summon Botpack.PulseGun;6.5:hold axis aForward 300 1.0;8.5:SwitchWeapon 5;9:Ghost;"
@@ -380,6 +385,25 @@ def judge_door(pin, run, name):
                                       f"probes past the leaf {len(past)}"]
 
 
+def judge_lock(pin, run, name):
+    """A lock's doors open past the invisible static blockers that sit in their way.
+
+    Held when every mover in `opens` finishes opening after `after` and the first of them never
+    encroaches on an actor whose name starts with `stopped_by`. Void when none finishes and none
+    was stopped: the lock never moved. Otherwise broken. `after` is a level time, read against the
+    movers' own trace lines only.
+    """
+    p = pin.params
+    first = p["opens"][0]
+    stopped = [e for e in run.traces if e.func == "EncroachingOn" and e.obj == first and e.args.startswith(p["stopped_by"])]
+    opened = [m for m in p["opens"]
+              if any(e.func == "FinishedOpening" and e.obj == m and e.t > p["after"] for e in run.traces)]
+    if not stopped and not opened:
+        return VOID, ["the lock never moved"]
+    ok = not stopped and len(opened) == len(p["opens"])
+    return (HELD if ok else BROKEN), [f"EncroachingOn a {p['stopped_by']} by {first} {len(stopped)}, finished opening {opened}"]
+
+
 def judge_gun(pin, run, name):
     """A gun thrown under a descending lift is encroached, destroyed, and not left inside the lift.
 
@@ -473,7 +497,7 @@ SLAB_TOP, FALL_SETTLES_AT = 384.0, 100.0
 
 JUDGES = {"projectile": judge_projectile, "slide": judge_slide, "crush": judge_crush, "lift": judge_lift,
           "doors": judge_doors, "warp": judge_warp, "nucleus": judge_nucleus, "door": judge_door,
-          "gun": judge_gun}
+          "lock": judge_lock, "gun": judge_gun}
 
 
 def judge(pin, smoke_text, engine_text):

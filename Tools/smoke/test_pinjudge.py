@@ -101,7 +101,7 @@ class ReadmeTests(unittest.TestCase):
     def test_every_pin_row_matches_the_readme(self):
         rows = readme_rows()
         self.assertEqual(sorted(rows), sorted(pinjudge.PINS))
-        self.assertEqual(len(pinjudge.PINS), 15)
+        self.assertEqual(len(pinjudge.PINS), 16)
         for pin_id, pin in pinjudge.PINS.items():
             path, cells = rows[pin_id]
             with self.subTest(pin=pin_id):
@@ -285,6 +285,27 @@ class RotatingMoverJudgeTests(unittest.TestCase):
 
     def test_a_door_run_without_its_second_place_is_void(self):
         self.assertEqual(self.door(places=(4.0,)), "VOID")
+
+    def lock(self, opened=("Mover2", "Mover1"), blocked=0, finished_at=7.0, blocker="BlockAll32"):
+        extra = [trace(finished_at + i, m, "FinishedOpening", "") for i, m in enumerate(opened)]
+        extra += [trace(5.3 + 0.1 * i, "Mover2", "EncroachingOn", blocker) for i in range(blocked)]
+        return judged("mv-enc-static-ug", extra)
+
+    def test_a_lock_holds_when_both_doors_open_and_the_first_is_never_stopped(self):
+        self.assertEqual(self.lock(), "PIN-HELD")
+
+    def test_a_lock_is_broken_by_a_blocker_or_by_a_door_that_stays_shut(self):
+        self.assertEqual(self.lock(opened=(), blocked=1), "PIN-BROKEN")
+        self.assertEqual(self.lock(blocked=1), "PIN-BROKEN")
+        self.assertEqual(self.lock(opened=("Mover1",)), "PIN-BROKEN")
+        self.assertEqual(self.lock(opened=("Mover2",)), "PIN-BROKEN")
+
+    def test_only_a_blocker_stops_the_lock(self):
+        self.assertEqual(self.lock(blocked=1, blocker="Pawn0"), "PIN-HELD")
+
+    def test_a_lock_that_never_moved_is_void(self):
+        self.assertEqual(self.lock(opened=()), "VOID")
+        self.assertEqual(self.lock(finished_at=3.0), "VOID")
 
     def gun(self, call=True, destroyed=True, drop=True, inside=None, caller="Mover0", destroyed_first=False):
         extra = []
