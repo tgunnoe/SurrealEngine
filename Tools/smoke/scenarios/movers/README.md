@@ -37,7 +37,7 @@ U1 (trace `Mover.Bump,Mover.EncroachingOn,Mover.MakeGroupReturn,Mover.MakeGroupS
 
 The player walks to the room under the fixture, stands in the box the fixture lands in (x -2287 to -2111, y 269 to 419) and the fixture is triggered at 14 s.
 
-The engine stops tracing after 20000 script calls (it logs `trace: stopped after 20000 calls`), and after the crush this recipe's trace is flooded: on the fixed binary the 20000th call is at 17.88 s, and the trace holds 19806 `Bump` lines of `Mover44` by then, each naming a piece of the gibbed carcass and none the player. Everything a run of this recipe traces after 17.88 s is therefore missing, which is why the judge reads only the crush and why the carcass's own run below leaves `Mover.Bump` out of its trace.
+The engine stops tracing after 20000 script calls (it logs `trace: stopped after 20000 calls`), and after the crush this recipe's trace is flooded: on the fixed binary the 20000th call is at 17.88 s, and the trace holds 19806 `Bump` lines of `Mover44` by then, each naming a piece of the gibbed carcass and none the player. Everything a run of this recipe traces after 17.88 s is therefore missing; the judge reads only the crush, which comes before the trace stops, and the carcass's own run below leaves `Mover.Bump` out of its trace.
 
 U2 (trace `Mover.Bump,Mover.Attach,Mover.EncroachingOn,Mover.MakeGroupReturn,Mover.MakeGroupStop,Pawn.EncroachedBy,Pawn.TakeDamage,Pawn.KilledBy,Pawn.gibbedBy`), then a probe every 0.25 s from 5 s to 24 s, `--exit-after=28`:
 
