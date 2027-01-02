@@ -796,9 +796,13 @@ CollisionHit UActor::TryMovePose(const vec3& delta, const std::optional<Rotator>
 					Rotation() = oldRotation;
 					XLevel()->Collision.AddToCollision(this);
 
-					// Actors that were deleted by the events are gone and stay where they are
-					for (const PassengerStep& step : passengerSteps)
+					// Actors that were deleted by the events are gone and stay where they are. A rider has a
+					// step for the brush's move and a later one for its turn, which moves the rider too. The
+					// steps are undone from the last to the first, so that the rider retraces places it stood
+					// in, instead of taking the move back while the turn's offset still stands.
+					for (size_t i = passengerSteps.size(); i-- > 0; )
 					{
+						const PassengerStep& step = passengerSteps[i];
 						if (step.Actor->bDeleteMe())
 							continue;
 
